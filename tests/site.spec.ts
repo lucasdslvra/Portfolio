@@ -48,7 +48,7 @@ test.describe('Accueil', () => {
   test('la liste des virages se parcourt au clavier et sélectionne le projet', async ({ page }) => {
     await page.goto('/');
     const rows = page.locator(`${cornerList} a`);
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(7);
 
     await rows.first().focus();
     await expect(rows.first()).toBeFocused();
@@ -58,11 +58,11 @@ test.describe('Accueil', () => {
     await expect(rows.first()).toHaveAttribute('data-selected', 'false');
 
     const card = page.locator('section[aria-label="Projet sélectionné"] article:visible');
-    await expect(card.getByRole('heading', { level: 2 })).toHaveText('SpotiFiles');
+    await expect(card.getByRole('heading', { level: 2 })).toHaveText('Lactiscan');
 
     // Entrée suit le lien : chaque ligne est un vrai lien vers l'article.
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/projets\/spotifystats$/);
+    await expect(page).toHaveURL(/\/projets\/lactiscan$/);
   });
 
   test('le hot lap joue le tour complet puis revient à la carte', async ({ page }) => {
@@ -92,7 +92,7 @@ test.describe('Accueil', () => {
     const scene = page.locator('[class*="Onboard_scene"]');
     await expect(scene).toHaveAttribute('data-open', 'false');
 
-    await page.locator(`${cornerList} a`).nth(2).hover();
+    await page.locator(`${cornerList} a`).nth(4).hover();
     await expect(scene).toHaveAttribute('data-open', 'true');
     await expect(scene).toHaveAttribute('aria-label', /virage 14, Château d'Eau.*MrVeto/);
     await expect(scene.getByText('MrVeto', { exact: true })).toBeVisible();
@@ -106,7 +106,7 @@ test.describe('Accueil', () => {
 test('les filtres de /projets changent l’URL et la liste', async ({ page }) => {
   await page.goto('/projets');
   const titles = page.locator('main article h2');
-  await expect(titles).toHaveCount(4);
+  await expect(titles).toHaveCount(6);
 
   const equipe = page.getByRole('button', { name: /^Équipe/ });
   await equipe.click();
@@ -117,7 +117,7 @@ test('les filtres de /projets changent l’URL et la liste', async ({ page }) =>
 
   await page.getByRole('button', { name: /^Tous/ }).click();
   await expect(page).toHaveURL(/\/projets$/);
-  await expect(titles).toHaveCount(4);
+  await expect(titles).toHaveCount(6);
 });
 
 test('le bouton copier copie l’adresse e-mail', async ({ page, context }) => {
@@ -161,9 +161,9 @@ test('les liens internes passent par une transition de page et naviguent', async
       return original(cb);
     };
   });
-  await page.getByRole('link', { name: 'Lire le projet AC Paddock' }).click();
-  await expect(page).toHaveURL(/\/projets\/acpaddock$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('AC Paddock');
+  await page.getByRole('link', { name: 'Lire le projet DAStv' }).click();
+  await expect(page).toHaveURL(/\/projets\/dastv$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('DAStv');
   expect(await page.evaluate(() => (window as Window & { transitions?: number }).transitions)).toBe(1);
 });
 

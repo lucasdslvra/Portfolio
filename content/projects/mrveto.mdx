@@ -5,12 +5,12 @@ corner: chateau-deau
 category: equipe
 categoryLabel: "Projet d’équipe · 7 personnes"
 short: "Rendez-vous en ligne chez le vétérinaire, développé à 7."
-description: Plateforme de mise en relation entre propriétaires d'animaux et vétérinaires — recherche de praticiens à proximité, prise de rendez-vous en ligne, gestion des plannings et carnet de santé — développée en équipe avec Symfony.
-stack: ["Symfony 7", "PostgreSQL", "Twig", "Leaflet", "Playwright"]
+description: Plateforme de mise en relation entre propriétaires d'animaux et vétérinaires (recherche de praticiens à proximité, prise de rendez-vous en ligne, gestion des plannings et carnet de santé), développée en équipe avec Symfony.
+stack: ["Symfony 7", "MySQL", "Twig", "Leaflet", "Playwright"]
 status: Code source public
 links:
   code: https://github.com/enzodaloia/MrVeto
-cover: /images/mrveto/hero.png
+cover: /images/mrveto/recherche.png
 published: true
 # Vue embarquée (clips encodés par npm run clips:encode, télémétrie par npm run telemetry:split)
 onboard:
@@ -23,11 +23,13 @@ onboard:
 
 ## Introduction
 
-MrVeto est une plateforme pensée comme un « Doctolib des vétérinaires » : elle permet aux propriétaires d’animaux de trouver un praticien à proximité sur une carte interactive et de prendre rendez-vous en ligne, pendant que les vétérinaires et leurs secrétaires gèrent plannings, disponibilités et dossiers patients depuis un espace dédié.
+MrVeto est une plateforme pensée comme un « Doctolib des vétérinaires » : elle permet aux propriétaires d’animaux de trouver un praticien à proximité sur une carte interactive et de prendre rendez-vous en ligne, pendant que les vétérinaires et leurs secrétaires gèrent plannings, disponibilités et dossiers patients depuis un espace dédié.
 
 C’est un projet d’équipe (7 contributeurs) mené sur plusieurs mois avec une organisation proche d’un vrai contexte professionnel : tickets référencés (`MRV-XX`), branches `dev` / `staging` / `main`, revues de code par pull request et intégration continue via GitHub Actions.
 
-![Logo du projet MrVeto](/images/mrveto/logo.png)
+Les captures de cette page viennent d’une base de démonstration : les praticiens, les clients et les animaux sont fictifs.
+
+![La page d’accueil de MrVeto](/images/mrveto/accueil.png)
 
 ---
 
@@ -35,39 +37,71 @@ C’est un projet d’équipe (7 contributeurs) mené sur plusieurs mois avec un
 
 Côté propriétaire d’animal, la recherche de vétérinaires se fait sur une carte interactive (Leaflet, avec regroupement des marqueurs) filtrable par distance. Une fois un praticien choisi, l’utilisateur accède à un calendrier de créneaux disponibles puis confirme son rendez-vous en précisant l’animal concerné.
 
-J’ai construit cette brique de bout en bout : la logique de création d’un rendez-vous entre un patient et un vétérinaire, le blocage des créneaux déjà pris pour éviter les doubles réservations, ainsi que l’écran de confirmation. J’ai ensuite prolongé cette fonctionnalité côté secrétariat, qui peut prendre un rendez-vous pour le compte d’un vétérinaire.
+![La recherche de vétérinaires et sa carte](/images/mrveto/recherche.png)
 
-![Illustration du parcours propriétaire sur MrVeto](/images/mrveto/hero.png)
+J’ai construit la **réservation de bout en bout**, une fois le praticien choisi. Les créneaux de 30 minutes sont calculés à partir des horaires du vétérinaire, et ceux qui sont déjà pris apparaissent barrés.
+
+Cet affichage ne suffit pas : deux personnes peuvent choisir le même horaire au même moment. Le serveur **vérifie donc le créneau une seconde fois à l’enregistrement**, et prévient l’utilisateur s’il vient d’être réservé. Le rendez-vous est ensuite créé « en attente », jusqu’à sa confirmation par le cabinet.
+
+![La réservation : date, horaire et animal concerné](/images/mrveto/reservation.png)
+
+J’ai ensuite prolongé cette fonctionnalité côté secrétariat, qui peut prendre un rendez-vous pour le compte d’un vétérinaire, y compris pour un client qui appelle et n’a pas encore de dossier.
 
 ---
 
 ## 2. Gestion des rendez-vous
 
-Une fois pris, un rendez-vous peut être consulté, filtré par statut, modifié ou annulé. J’ai développé l’historique des rendez-vous avec ses filtres, la logique de changement de statut, ainsi que la modification et la suppression d’un rendez-vous existant, en gérant notamment la synchronisation entre la date et l’heure affichées dans la modale d’annulation.
+Une fois pris, un rendez-vous peut être consulté, filtré par statut, modifié ou annulé. J’ai développé l’historique des rendez-vous avec ses filtres, la logique de changement de statut, ainsi que la modification et l’annulation d’un rendez-vous existant.
+
+![L’historique des rendez-vous côté propriétaire](/images/mrveto/rendez-vous.png)
+
+De l’autre côté, le vétérinaire retrouve ces rendez-vous dans son planning, développé par un autre membre de l’équipe. C’est là que nos deux parties se rejoignent : une réservation faite par un client doit y apparaître au bon endroit, avec le bon statut.
+
+![Le planning du vétérinaire](/images/mrveto/planning.png)
 
 ---
 
-## 3. Profils utilisateur et vétérinaire
+## 3. Dossier patient et comptes rendus
+
+Chaque animal possède un dossier : vaccinations, traitements en cours et historique des consultations. J’ai travaillé sur la création de ces fiches et sur les **comptes rendus de consultation**.
+
+Un compte rendu commence comme un brouillon, que le vétérinaire peut reprendre autant de fois que nécessaire. Quand il le valide, il devient **définitif** : il n’est plus modifiable, et un PDF est généré puis conservé en base. Seuls le vétérinaire, le secrétariat et le propriétaire de l’animal peuvent l’ouvrir.
+
+![Le dossier d’un patient et ses comptes rendus](/images/mrveto/dossier-patient.png)
+
+---
+
+## 4. Profils utilisateur et vétérinaire
 
 J’ai réalisé la refonte de la navbar et des pages de profil, côté utilisateur comme côté vétérinaire : édition des informations personnelles, suppression de compte, et connexion de ces écrans au back-end Symfony. Je suis aussi revenu sur ces interfaces pour corriger des problèmes d’accessibilité et de responsive.
 
 ---
 
-## 4. Notifications et archivage
+## 5. Notifications et archivage
 
-Pour garder les utilisateurs informés, j’ai mis en place des notifications de rappel — rendez-vous à venir et rappels de vaccination — ainsi qu’un système d’archivage légal des dossiers, nécessaire pour respecter les obligations de conservation des données côté vétérinaire.
+Pour garder les utilisateurs informés, j’ai mis en place un service de notifications. Il réunit trois informations utiles :
+
+- les rendez-vous des sept prochains jours
+- les rendez-vous annulés ou déplacés par le cabinet
+- les vaccins à refaire bientôt, ou déjà en retard
+
+![Les notifications d’un propriétaire](/images/mrveto/notifications.png)
+
+J’ai aussi développé l’**archivage des documents médicaux**, que le vétérinaire retrouve dans un espace dédié. Côté comptes, une commande planifiable supprime définitivement ceux qui sont archivés depuis plus de dix ans, pour ne pas conserver des données personnelles sans limite.
+
+![Les archives médicales](/images/mrveto/archives.png)
 
 ---
 
-## 5. Panel d’administration
+## 6. Panel d’administration
 
-Le back-office admin permet de gérer les comptes utilisateurs, les vétérinaires et les cabinets. J’ai contribué à cette partie en corrigeant la création de comptes vétérinaire/admin, la suppression d’utilisateurs ayant des rendez-vous liés, et la navigation du panel.
+Le back-office admin permet de gérer les comptes utilisateurs, les vétérinaires et les cabinets. J’ai contribué à cette partie en corrigeant la création de comptes vétérinaire/admin, la suppression d’utilisateurs ayant des rendez-vous liés, et la navigation du panel. Un compte vétérinaire reste bloqué tant qu’un administrateur ne l’a pas validé.
 
 ---
 
 ## Stack technique
 
-- **Backend** : PHP 8.2+ / Symfony 7.4, Doctrine ORM, PostgreSQL
+- **Backend** : PHP 8.2+ / Symfony 7.4, Doctrine ORM, MySQL / MariaDB
 - **Frontend** : Twig, Stimulus & Turbo (Symfony UX), Bootstrap 5, SCSS
 - **Fonctionnalités clés** : carte interactive (Leaflet + clustering), calendrier de créneaux (FullCalendar), génération de PDF (dompdf), vérification de SIRET pour les comptes professionnels
 - **Outillage** : tests avec Playwright, CI/CD via GitHub Actions (tests + déploiement staging), Composer, Webpack Encore

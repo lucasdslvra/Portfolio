@@ -1,7 +1,7 @@
 ---
 title: AC Paddock
 date: "2026-09-05"
-corner: estoril
+corner: golf
 category: perso
 categoryLabel: "Projet perso"
 short: "Catalogue de mods partagé et vote avant chaque soirée Assetto Corsa."
@@ -15,10 +15,10 @@ cover: /images/acPaddock/catalogue.png
 published: true
 # Vue embarquée (clips encodés par npm run clips:encode, télémétrie par npm run telemetry:split)
 onboard:
-  clip: /clips/03-estoril.mp4
-  clipWebm: /clips/03-estoril.webm
-  poster: /clips/03-estoril.jpg
-  telemetry: /clips/03-estoril.json
+  clip: /clips/04-golf.mp4
+  clipWebm: /clips/04-golf.webm
+  poster: /clips/04-golf.jpg
+  telemetry: /clips/04-golf.json
   # record: "0:00.000"   # ton record perso sur le virage ; absent → [ton temps]
 ---
 
@@ -38,7 +38,7 @@ Le projet est développé en **Next.js 16 / React 19 / TypeScript**, avec Postgr
 
 ## 1. Le cycle d’une soirée
 
-C’est le cœur du domaine ; tout le reste en découle.
+C’est le cœur du domaine, tout le reste en découle.
 
 | Étape | Ce qui se passe |
 | --- | --- |
@@ -162,11 +162,11 @@ Le serveur applique ces bornes **partout où l’on écrit** : les deux routes d
 
 ## 8. Les fichiers de mod, temporaires par construction
 
-Le lien externe reste la méthode privilégiée ; l’upload sert aux mods difficiles à héberger ailleurs. Formats acceptés : `.zip`, `.rar`, `.7z`, avec un plafond par fichier réglable de 20 Mo à 1 Go depuis l’espace admin.
+Le lien externe reste la méthode privilégiée, l’upload sert aux mods difficiles à héberger ailleurs. Formats acceptés : `.zip`, `.rar`, `.7z`, avec un plafond par fichier réglable de 20 Mo à 1 Go depuis l’espace admin.
 
 **Le dépôt suppose un engagement.** Un fichier ne peut être déposé que sur un mod engagé dans la soirée en cours, parce qu’il ne vit que 24 h : le déposer sur une fiche que personne n’a mise au programme, c’est le voir expirer sans avoir servi. La route refuse en **409** , et non 403 : le membre a bien le droit, c’est la fiche qui n’est pas dans l’état voulu, et un clic sur « Engager » le répare.
 
-**Le fichier ne transite jamais par l’application.** La route valide, réserve la place et renvoie une **URL pré-signée** ; le navigateur écrit directement dans **Cloudflare R2** ; un `PUT` confirme. À la confirmation, l’objet déposé est **relu** : taille réelle, et surtout **signature des premiers octets**. L’extension et le type MIME viennent tous deux du client , renommer `charge.exe` en `mod.zip` suffit à les faire mentir les deux ; les premiers octets, eux, ne se renomment pas. Un fichier qui n’est pas l’archive qu’il annonce est retiré du bucket et refusé en **415**.
+**Le fichier ne transite jamais par l’application.** La route valide, réserve la place et renvoie une **URL pré-signée**. Le navigateur écrit directement dans **Cloudflare R2**, puis un `PUT` confirme. À la confirmation, l’objet déposé est **relu** : taille réelle, et surtout **signature des premiers octets**. L’extension et le type MIME viennent tous deux du client , renommer `charge.exe` en `mod.zip` suffit à les faire mentir les deux. Les premiers octets, eux, ne se renomment pas. Un fichier qui n’est pas l’archive qu’il annonce est retiré du bucket et refusé en **415**.
 
 **Le quota global du bucket** (10 Go, pour rester dans le palier gratuit) est mesuré **sur le bucket** et non déduit de la base : c’est ce que Cloudflare facture, et ça comprend ce que la base ignore , les objets d’envois abandonnés. Mais un objet n’apparaît dans le bucket qu’une fois l’envoi *terminé*, jusqu’à une heure pour 1 Go : deux membres qui démarrent ensemble passeraient tous les deux le même contrôle. D’où une table de **réservations** , une ligne posée à la signature, retirée à la confirmation, comptée dans le total tant que l’envoi est en vol.
 
@@ -180,17 +180,17 @@ Le lien externe reste la méthode privilégiée ; l’upload sert aux mods diffi
 
 ## 9. Images d’aperçu et notifications Discord
 
-**Les images** sont ré-encodées à l’upload avec `sharp` : réduction à 1600 px sur le plus grand côté, WebP qualité 80, métadonnées supprimées , environ **79 % d’octets en moins** sur une photo de 2048×2048, sans différence visible aux deux tailles où l’image s’affiche. L’orientation EXIF est appliquée **avant** que les métadonnées soient retirées, sinon les photos de téléphone ressortent couchées ; et si le ré-encodage pèse plus lourd que l’original, l’original est conservé.
+**Les images** sont ré-encodées à l’upload avec `sharp` : réduction à 1600 px sur le plus grand côté, WebP qualité 80, métadonnées supprimées , environ **79 % d’octets en moins** sur une photo de 2048×2048, sans différence visible aux deux tailles où l’image s’affiche. L’orientation EXIF est appliquée **avant** que les métadonnées soient retirées, sinon les photos de téléphone ressortent couchées. Et si le ré-encodage pèse plus lourd que l’original, l’original est conservé.
 
 Une image étant déposée *avant* que la fiche existe, deux mécanismes évitent qu’elle reste pour rien : la suppression immédiate quand le formulaire remplace une image déjà envoyée, et un balayage de rattrapage qui liste le bucket, soustrait les images référencées et supprime le reste au-delà d’un délai de grâce de 6 h , ce délai protège les formulaires encore ouverts, et le balayage rattrape l’onglet fermé sans publier, cas qu’aucun appel client ne peut couvrir.
 
 **Les notifications** sont le chemin de retour vers Discord : le salon reste l’endroit où l’on *apprend* qu’il se passe quelque chose, sans redevenir celui où on en discute. Un **webhook, pas un bot** , un bot demanderait une application, un jeton à faire tourner et un processus qui écoute, alors qu’il n’y a rien à écouter. Trois précautions :
 
-- **elles partent après la réponse**, dans un `after()` : le membre voit sa fiche sans attendre Discord, et l’envoi survit à la fin de la requête ;
-- **une annonce ne réveille personne par accident** : par défaut chaque envoi porte `allowed_mentions: { parse: [] }`, sinon un `@everyone` glissé dans un nom de fiche réveillerait tout un serveur. Le rappel de vote est la seule exception , il *doit* mentionner , et n’autorise alors que la liste exacte des identifiants qu’il nomme, jamais `@everyone` ni un rôle ;
-- **le transport ne lève jamais** : la fiche est déjà écrite quand il part, un salon injoignable n’a pas à ressortir en 500 chez le membre.
+- **elles partent après la réponse**, dans un `after()` : le membre voit sa fiche sans attendre Discord, et l’envoi survit à la fin de la requête
+- **une annonce ne réveille personne par accident** : par défaut chaque envoi porte `allowed_mentions: { parse: [] }`, sinon un `@everyone` glissé dans un nom de fiche réveillerait tout un serveur. Le rappel de vote est la seule exception , il *doit* mentionner , et n’autorise alors que la liste exacte des identifiants qu’il nomme, jamais `@everyone` ni un rôle
+- **le transport ne lève jamais** : la fiche est déjà écrite quand il part, un salon injoignable n’a pas à ressortir en 500 chez le membre
 
-**Le rappel d’avant-fermeture** est la seule annonce adressée nommément. Trente minutes avant que le vote ne ferme, le salon reçoit un « ⏰ plus que 30 minutes pour voter » qui mentionne les inscrits qui n’ont pas vidé leur réserve , et seulement eux. Un type sans aucun mod engagé ne se vote pas et ne compte donc pas comme un retard ; pour les autres, l’embed reprend chaque membre avec sa progression (« 3/8 véhicules · 0/3 circuits »), où la mention s’affiche sans sonner une seconde fois. Au-delà de 50 membres, le rappel se poursuit en plusieurs messages plutôt que d’être refusé en bloc. Il ne part qu’**une seule fois** : la soirée est réservée (`voteReminderSentAt`) avant l’envoi, si bien que deux passages du planificateur ne peuvent pas la prendre tous les deux , au prix d’un envoi raté qui n’est pas retenté, un rappel en double gênant plus qu’un rappel manqué.
+**Le rappel d’avant-fermeture** est la seule annonce adressée nommément. Trente minutes avant que le vote ne ferme, le salon reçoit un « ⏰ plus que 30 minutes pour voter » qui mentionne les inscrits qui n’ont pas vidé leur réserve , et seulement eux. Un type sans aucun mod engagé ne se vote pas et ne compte donc pas comme un retard. Pour les autres, l’embed reprend chaque membre avec sa progression (« 3/8 véhicules · 0/3 circuits »), où la mention s’affiche sans sonner une seconde fois. Au-delà de 50 membres, le rappel se poursuit en plusieurs messages plutôt que d’être refusé en bloc. Il ne part qu’**une seule fois** : la soirée est réservée (`voteReminderSentAt`) avant l’envoi, si bien que deux passages du planificateur ne peuvent pas la prendre tous les deux , au prix d’un envoi raté qui n’est pas retenté, un rappel en double gênant plus qu’un rappel manqué.
 
 ---
 
@@ -200,7 +200,7 @@ L’espace admin permet de modérer les fiches et les tags, supprimer une soiré
 
 ![L'espace admin : modération, journal des suppressions, serveurs autorisés, réglages et vocabulaire](/images/acPaddock/Admin.png)
 
-Tout y est fait pour qu’une décision se prenne sans aller chercher le contexte ailleurs : chaque entrée du journal dit qui, quoi, quand et à quel titre (`auteur` ou `admin`) ; le panneau de stockage affiche l’occupation réelle du bucket, la date du dernier nettoyage et un **avertissement quand il est en retard** , c’est le signe que la tâche planifiée ne tourne pas ; et le vocabulaire liste chaque tag avec le nombre de fiches qui le portent, parce que supprimer un tag utilisé par quatorze fiches n’est pas le même geste que supprimer une faute de frappe isolée.
+Tout y est fait pour qu’une décision se prenne sans aller chercher le contexte ailleurs : chaque entrée du journal dit qui, quoi, quand et à quel titre (`auteur` ou `admin`). Le panneau de stockage affiche l’occupation réelle du bucket, la date du dernier nettoyage et un **avertissement quand il est en retard** , c’est le signe que la tâche planifiée ne tourne pas. Enfin, le vocabulaire liste chaque tag avec le nombre de fiches qui le portent, parce que supprimer un tag utilisé par quatorze fiches n’est pas le même geste que supprimer une faute de frappe isolée.
 
 Le garde de rôle est appelé par **chaque route**, et non porté par le proxy : celui-ci est optimisé pour être déployé sur le CDN, loin de la base , et c’est en base que vit le rôle. Le layout fait la même vérification côté écrans et renvoie un non-admin **au catalogue**, pas à la page de connexion : il est bien connecté, c’est cette section-là qui ne le concerne pas.
 
@@ -239,8 +239,8 @@ Une suppression étant irréversible, le **journal** recopie le nom de ce qui a 
 
 AC Paddock est un projet personnel mené de la conception à la mise en production, sur un domaine métier que je connais de l’intérieur : le besoin venait de mon propre groupe de jeu. Il m’a permis de travailler sur des problématiques que je n’avais jamais rencontrées ensemble :
 
-- la **concurrence en base**, avec des règles qui ne tiennent que si deux clics simultanés ne peuvent pas les contourner , verrou consultatif sur les quotas de vote, réservations sur le quota de stockage, tirage au sort écrit une fois pour toutes ;
-- l’**architecture de stockage sous contrainte budgétaire**, avec des fichiers qui ne transitent jamais par le serveur, un quota mesuré là où il est facturé et une durée de vie de 24 h assumée par construction ;
-- la **sécurité applicative** : validation systématique côté serveur même quand l’interface l’applique déjà, vérification des fichiers par leur signature binaire et non par leur extension, secrets qui ne sortent jamais du serveur ;
-- la **modélisation d’un domaine mouvant**, où chaque règle du jeu , quotas, places, phases , vit à un seul endroit et où l’historique survit à ce qu’il raconte ;
-- l’**écriture d’un code documenté par ses décisions** : les commentaires y expliquent *pourquoi*, et ce qui a été écarté , c’est la mémoire d’un projet maintenu seul.
+- la **concurrence en base**, avec des règles qui ne tiennent que si deux clics simultanés ne peuvent pas les contourner , verrou consultatif sur les quotas de vote, réservations sur le quota de stockage, tirage au sort écrit une fois pour toutes
+- l’**architecture de stockage sous contrainte budgétaire**, avec des fichiers qui ne transitent jamais par le serveur, un quota mesuré là où il est facturé et une durée de vie de 24 h assumée par construction
+- la **sécurité applicative** : validation systématique côté serveur même quand l’interface l’applique déjà, vérification des fichiers par leur signature binaire et non par leur extension, secrets qui ne sortent jamais du serveur
+- la **modélisation d’un domaine mouvant**, où chaque règle du jeu , quotas, places, phases , vit à un seul endroit et où l’historique survit à ce qu’il raconte
+- l’**écriture d’un code documenté par ses décisions** : les commentaires y expliquent *pourquoi*, et ce qui a été écarté , c’est la mémoire d’un projet maintenu seul
