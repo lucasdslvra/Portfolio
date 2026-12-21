@@ -1,0 +1,159 @@
+---
+title: DAStv
+date: "2026-12-14"
+corner: grande-courbe
+category: perso
+categoryLabel: "Projet perso"
+short: "Un lecteur IPTV open source, du téléphone à la télévision."
+description: "Lecteur IPTV open source pour Android, Android TV, Fire TV, iOS, Windows et Linux. Il lit les playlists M3U et les comptes Xtream fournis par l’utilisateur : chaînes en direct, guide des programmes, films et séries. Sans serveur, sans télémétrie et sans aucun contenu fourni."
+stack: ["Flutter", "Dart", "Riverpod", "SQLite", "libmpv"]
+status: Site en ligne
+links:
+  demo: https://das-tv-omega.vercel.app
+  code: https://github.com/lucasdslvra/DAS.TV
+cover: /images/dastv/accueil.png
+published: true
+# Vue embarquée (clips encodés par npm run clips:encode, télémétrie par npm run telemetry:split)
+onboard:
+  clip: /clips/01-grande-courbe.mp4
+  clipWebm: /clips/01-grande-courbe.webm
+  poster: /clips/01-grande-courbe.jpg
+  telemetry: /clips/01-grande-courbe.json
+  # record: "0:00.000"   # ton record perso sur le virage ; absent → [ton temps]
+---
+
+## Introduction
+
+Regarder la télévision par Internet avec sa propre playlist passe souvent par des applications lourdes, chargées de publicité, ou limitées à une seule plateforme. J’ai voulu un lecteur **simple, rapide et identique partout**.
+
+**DAStv** fonctionne sur téléphone, ordinateur et télévision. On y ajoute une playlist **M3U** ou un compte **Xtream**, et l’application organise les chaînes, le guide des programmes, les films et les séries.
+
+Trois principes sont fixés depuis le premier jour :
+
+- **aucun contenu fourni** : l’application lit seulement ce que l’utilisateur possède déjà
+- **aucun serveur** : l’appareil parle directement à la source
+- **aucune télémétrie** : rien n’est envoyé, pas même les rapports de plantage
+
+Le projet est développé en **Flutter / Dart** et publié sous licence MIT. Les captures de cette page utilisent un fournisseur de démonstration : les chaînes sont fictives et les films sont ceux, libres, de la Blender Foundation.
+
+![L’accueil sur grand écran](/images/dastv/accueil.png)
+
+---
+
+## 1. Un seul code, trois façons de regarder
+
+Un téléphone se tient en main, un ordinateur se pilote à la souris, une télévision se regarde à trois mètres avec une télécommande. Étirer la même interface ne suffit pas.
+
+| Format | Navigation | Particularités |
+| --- | --- | --- |
+| **Mobile** | Barre en bas, tactile | Une colonne, films et séries réunis dans la vidéothèque |
+| **Ordinateur** | Barre en haut, souris et clavier | Liste des chaînes et lecteur côte à côte |
+| **Télévision** | Croix directionnelle | Textes agrandis, élément actif toujours visible |
+
+Chaque écran reste **un seul fichier**, qui choisit sa disposition selon le format. La logique n’est jamais dupliquée : une correction dans le guide profite aux trois versions. Les couleurs, les espacements et les tailles de texte sont générés depuis un fichier de tokens unique.
+
+![Accueil, direct et guide sur téléphone](/images/dastv/mobile.png)
+
+---
+
+## 2. Importer 10 000 chaînes sans bloquer l’écran
+
+Une playlist peut contenir plusieurs milliers d’entrées. Les analyser dans le fil d’exécution principal figerait l’application.
+
+L’import se fait donc dans un **isolate** (un fil d’exécution séparé), par lots de 500 entrées, à l’intérieur d’une **transaction unique**. Si le réseau coupe au milieu, la base garde l’ancienne liste complète plutôt qu’une nouvelle à moitié remplie.
+
+| Mesure sur 10 000 entrées | Résultat |
+| --- | --- |
+| Import sur PC | environ 0,3 s |
+| Import sur un Galaxy S8+ | 2,2 à 3,4 s |
+| Recherche d’une chaîne sur PC | 6 ms |
+
+Chaque chaîne reçoit une **clé stable**, calculée à partir de sa source et de son adresse. Les favoris et les positions de lecture survivent ainsi à une mise à jour de la playlist.
+
+![Le direct : la liste à gauche, la chaîne à droite](/images/dastv/direct.png)
+
+---
+
+## 3. Le guide des programmes
+
+Les guides sont distribués au format **XMLTV**, dans des fichiers qui dépassent parfois 100 Mo. Avec un analyseur XML classique, un fichier de 145 Mo demandait 4,4 secondes.
+
+Comme seules quelques balises m’intéressent, j’ai écrit un **lecteur dédié** qui parcourt le fichier en flux et ignore le reste. Le même fichier est traité en **0,65 seconde**, sans jamais être chargé en entier en mémoire.
+
+Quand une source n’a pas de guide, l’application peut en télécharger un public. C’est **toujours à l’utilisateur de l’activer** : il ne se met à jour qu’en Wi-Fi, et seulement si le fichier a changé.
+
+![Le guide des programmes](/images/dastv/guide.png)
+
+---
+
+## 4. Un lecteur qui se remet des coupures
+
+Un flux en direct s’interrompt souvent. Plutôt que d’afficher une erreur à la première coupure, le lecteur se reconnecte seul, après 1, 2 puis 4 secondes. Il repère aussi les flux **ouverts mais figés** : sans image pendant 15 secondes, la connexion est relancée.
+
+Pour les films et les séries, la position est mémorisée au-delà de 30 secondes de lecture et oubliée après 90 % : personne ne veut « reprendre » un film au générique de fin.
+
+![Le lecteur, avec le film libre Sintel](/images/dastv/lecteur.png)
+
+**Une correction à la source.** Sous Linux, la vidéo saccadait. La mesure a montré que la bibliothèque utilisée, media_kit, bloquait l’affichage **39 ms par image**, alors qu’il faut rester sous 16 ms pour être fluide. Après correction, le blocage tombe à **0,3 ms**. J’ai proposé ce correctif au projet d’origine dans une pull request.
+
+---
+
+## 5. La télévision : zéro frappe à la télécommande
+
+Saisir une adresse de 80 caractères avec une croix directionnelle décourage n’importe qui. La TV affiche donc un **QR code** : on le scanne avec son téléphone, une page s’ouvre, on y colle ses informations et la source apparaît à l’écran.
+
+![Le jumelage par QR code](/images/dastv/tv-jumelage.png)
+
+Derrière cette page, la TV démarre un petit serveur web, accessible uniquement sur le réseau local. Comme des identifiants y transitent, il est strictement limité :
+
+- le QR code contient un jeton aléatoire de 128 bits, valable **une seule fois**
+- un code à 6 chiffres remplace le QR code si besoin, et cinq erreurs ferment le jumelage
+- le serveur s’arrête après cinq minutes d’inactivité
+- la page prévient que les données circulent en clair sur le Wi-Fi
+
+Tout le reste se pilote à la croix directionnelle. Sur les boîtiers limités en mémoire (1,5 Go ou moins), les effets visuels et les tampons sont réduits automatiquement.
+
+![L’accueil TV et son élément actif](/images/dastv/tv-accueil.png)
+
+![La fiche d’un film sur la télévision](/images/dastv/tv-fiche.png)
+
+---
+
+## 6. Protéger les identifiants
+
+L’adresse d’une playlist contient souvent un nom d’utilisateur et un mot de passe. Les identifiants sont donc rangés dans le **coffre sécurisé du système**, jamais dans la base de données. Les adresses sont aussi **masquées dans les journaux** : partager un rapport de bug ne doit pas revenir à partager son compte.
+
+---
+
+## 7. Méthode et publication
+
+J’ai avancé une user story à la fois, chacune avec ses critères d’acceptation et les tests correspondants : plus de **1 500 tests** automatisés accompagnent le code. Les décisions importantes sont consignées dans 34 fiches courtes (ADR), qui expliquent le choix retenu et les options écartées.
+
+À chaque version, **GitHub Actions** compile l’application pour les différentes plateformes et publie les fichiers avec leurs sommes de contrôle. Cinq versions sont sorties en deux semaines, de la 1.0.0 à la 2.0.1. La dernière se télécharge depuis le [site vitrine](https://das-tv-omega.vercel.app), qui présente l’application et les fichiers pour chaque appareil.
+
+---
+
+## Technologies utilisées
+
+| Domaine | Technologie |
+| --- | --- |
+| **Application** | Flutter, Dart |
+| **État et navigation** | Riverpod, go_router |
+| **Données locales** | SQLite avec drift, coffre sécurisé du système |
+| **Lecture vidéo** | media_kit (libmpv) |
+| **Réseau** | dio, shelf (serveur de jumelage) |
+| **Livraison** | GitHub Actions, releases GitHub |
+
+---
+
+## Conclusion
+
+DAStv est mon projet le plus exigeant sur la performance et la diversité des appareils. Il m’a permis de :
+
+- Concevoir une **application multiplateforme** réellement adaptée à chaque usage, sans multiplier le code.
+- **Mesurer avant d’optimiser** : import, guide et affichage ont été améliorés à partir de chiffres, sur de vrais appareils.
+- Corriger un problème **jusque dans une dépendance** et proposer la solution à ses auteurs.
+- Penser la **sécurité et la vie privée** dès la conception : identifiants, réseau local, journaux.
+- Tenir un cycle de **publication régulier et automatisé**.
+
+*Images et extraits : Sintel, Big Buck Bunny, Tears of Steel, Cosmos Laundromat, Spring, Elephants Dream, Sprite Fright, Wing It! et Caminandes, © Blender Foundation / Blender Studio, licence Creative Commons Attribution.*

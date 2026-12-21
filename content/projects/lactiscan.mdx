@@ -1,0 +1,135 @@
+---
+title: Lactiscan
+date: "2026-10-13"
+corner: estoril
+category: perso
+categoryLabel: "Projet perso"
+short: "Scanner un produit et savoir tout de suite s’il contient du lait ou du lactose."
+description: "Application Android pour les personnes intolérantes au lactose ou allergiques aux protéines de lait. Elle lit le code-barres d’un produit, rend un verdict adapté au profil choisi et propose des alternatives vendues en France, à partir des données d’Open Food Facts."
+stack: ["React Native", "Expo", "TypeScript", "TanStack Query", "Open Food Facts"]
+status: Code source public
+links:
+  code: https://github.com/lucasdslvra/Lactiscan
+cover: /images/lactiscan/apercu.png
+published: true
+# Vue embarquée (clips encodés par npm run clips:encode, télémétrie par npm run telemetry:split)
+onboard:
+  clip: /clips/03-estoril.mp4
+  clipWebm: /clips/03-estoril.webm
+  poster: /clips/03-estoril.jpg
+  telemetry: /clips/03-estoril.json
+  # record: "0:00.000"   # ton record perso sur le virage ; absent → [ton temps]
+---
+
+## Introduction
+
+Devant un rayon, vérifier qu’un produit ne contient pas de lait revient à déchiffrer une liste d’ingrédients en petits caractères, où le lait se cache aussi derrière « lactosérum », « caséine » ou « babeurre ». Et quand la réponse est mauvaise, il reste à trouver quoi acheter à la place.
+
+**Lactiscan** répond à ces deux questions : est-ce que je peux en manger, et sinon, par quoi le remplacer ? On scanne le code-barres, l’application affiche un verdict lisible d’un coup d’œil, puis une liste d’alternatives.
+
+Le projet est destiné à un petit groupe de proches (cinq personnes au plus), sur Android uniquement et hors store. Ce cadre a fixé deux règles : **aucun serveur à maintenir** et **aucun coût**. Tout se passe sur le téléphone, avec **Expo SDK 57 / React Native / TypeScript** et les données ouvertes d’**Open Food Facts**. Sur les captures, l’application porte encore son nom de travail, « Milkapp ».
+
+![Du scan au verdict, puis aux alternatives](/images/lactiscan/apercu.png)
+
+---
+
+## 1. Lactose ou lait : deux profils, deux réponses
+
+Intolérance et allergie ne posent pas la même question. Un lait « sans lactose » convient à une personne intolérante, mais reste dangereux pour une personne allergique aux protéines de lait. Un même produit doit donc pouvoir donner **deux verdicts différents**.
+
+| Profil | Pour qui | Produit étiqueté « sans lactose » |
+| --- | --- | --- |
+| **Sans lactose** | Intolérance au lactose | Accepté, même s’il contient des protéines de lait |
+| **Sans lait strict** | Allergie (APLV) | Refusé, comme tout produit contenant du lait |
+
+Le profil est demandé au premier lancement, puis modifiable dans les réglages. En changer recalcule aussitôt tous les verdicts, y compris ceux de l’historique. Une option permet en plus d’exclure les produits qui signalent des traces de lait.
+
+---
+
+## 2. Le scan
+
+L’appareil photo lit les codes EAN-13, EAN-8 et UPC. Lire un code est facile, lire **le bon** l’est moins : dans un rayon, plusieurs produits passent dans l’image en même temps. Seul un code dont le centre se trouve dans le viseur est donc retenu.
+
+Un garde-fou ignore ensuite le même code pendant deux secondes, pour ne pas ouvrir dix fois la même fiche. Une vibration confirme la lecture et la lampe torche aide dans les rayons sombres.
+
+Quand l’étiquette est froissée, le code se saisit à la main. Sa **clé de contrôle** est vérifiée pendant la frappe : une erreur est signalée tout de suite, sans lancer une recherche vouée à l’échec.
+
+![Choix du profil, viseur et saisie manuelle](/images/lactiscan/scan.png)
+
+---
+
+## 3. Le verdict : ne jamais rassurer à tort
+
+C’est le cœur de l’application. Le verdict est calculé par une **fonction pure**, sans réseau ni interface, ce qui permet de tester chaque cas isolément.
+
+![Trois produits, trois verdicts](/images/lactiscan/verdicts.png)
+
+Open Food Facts est une base collaborative : certaines fiches sont incomplètes. L’erreur la plus grave serait d’afficher « sans lait » simplement parce que rien n’est renseigné. Le cas « données insuffisantes » est donc testé **en premier**, et une fiche incomplète n’est jamais présentée comme sûre. Un produit introuvable n’affiche aucun verdict et renvoie à l’étiquette.
+
+Les ingrédients laitiers sont ensuite **surlignés dans la liste**, pour que l’utilisateur voie sur quoi repose la réponse. La détection ne peut pas se contenter de chercher le mot « lait » :
+
+- « lait d’amande » et « beurre de cacao » sont d’origine végétale et doivent être écartés
+- les accents et les majuscules varient d’une fiche à l’autre, donc le texte est normalisé avant comparaison
+- la recherche s’arrête à « peut contenir », car une trace n’est pas un ingrédient
+
+Chaque verdict associe une couleur, une icône et un texte : il reste compréhensible sans distinguer les couleurs.
+
+---
+
+## 4. Proposer une alternative crédible
+
+Dire non ne suffit pas. L’application part de la catégorie la plus précise du produit, demande à Open Food Facts des produits voisins vendus en France, puis fait passer chacun d’eux par **le même moteur de verdict**. Une alternative ne peut donc pas contredire la fiche qu’elle ouvre.
+
+Les résultats sont triés par popularité, puis par Nutri-Score, et limités à dix. Quand il y en a moins de trois, la recherche s’élargit par étapes :
+
+1. la catégorie précise du produit
+2. sa catégorie parente
+3. un fichier d’équivalences préparé à l’avance
+
+Ce fichier sert aussi à l’onglet **Consultation**, pensé pour la cuisine : on cherche « beurre » ou « crème », sans rien scanner, et on obtient des remplacements avec un conseil d’utilisation.
+
+![Les alternatives d’un produit et la consultation par aliment](/images/lactiscan/alternatives.png)
+
+---
+
+## 5. Des équivalences à jour sans serveur
+
+Le fichier d’équivalences combine des entrées rédigées à la main et des produits tirés d’Open Food Facts. Pour l’actualiser sans héberger quoi que ce soit, une **GitHub Action** le régénère chaque lundi et l’application le télécharge au plus une fois par jour. Une copie est embarquée dans l’application, qui fonctionne donc dès l’installation.
+
+La génération respecte le service qu’elle interroge : une requête toutes les sept secondes et des reprises espacées en cas d’échec. Si plus de la moitié des catégories ne répondent pas, elle **s’arrête sans rien écrire** : mieux vaut un fichier de la semaine passée qu’un fichier à moitié vide. Un schéma JSON unique décrit le format et sert de référence des deux côtés.
+
+---
+
+## 6. Hors connexion et vie privée
+
+Le réseau passe souvent mal au fond d’un supermarché. Les réponses sont conservées 30 jours sur le téléphone grâce au cache persistant de **TanStack Query**, et l’historique garde sa propre copie des 100 derniers produits, classés par jour.
+
+![L’historique et les réglages](/images/lactiscan/historique.png)
+
+Il n’y a ni compte, ni mesure d’audience : historique et réglages restent sur l’appareil. Chaque écran distingue aussi clairement le chargement, l’erreur et l’absence de résultat, car « pas de réseau » et « aucun produit trouvé » n’appellent pas la même réaction.
+
+---
+
+## Technologies utilisées
+
+| Domaine | Technologie |
+| --- | --- |
+| **Application** | Expo SDK 57, React Native 0.86, React 19, TypeScript |
+| **Navigation et style** | Expo Router, NativeWind |
+| **Données** | API Open Food Facts, TanStack Query, stockage local SQLite |
+| **Scan** | expo-camera |
+| **Automatisation** | GitHub Actions (génération hebdomadaire des équivalences) |
+| **Tests** | Jest, sur le moteur de verdict, la détection des ingrédients et le client réseau |
+
+---
+
+## Conclusion
+
+Lactiscan est une petite application, mais une erreur y a des conséquences concrètes pour la personne qui la suit. Ce projet m’a permis de :
+
+- Développer une **application mobile complète** avec React Native et Expo, de l’appareil photo au stockage local.
+- Isoler une **logique métier sensible** dans des fonctions pures et testées, en traitant l’incertitude comme un cas à part entière.
+- Travailler avec une **source de données ouverte et imparfaite** : fiches incomplètes, limites d’appel, pannes.
+- Faire vivre des données **sans serveur**, grâce à une génération planifiée et à une copie embarquée.
+
+Les données produits proviennent d’[Open Food Facts](https://world.openfoodfacts.org), sous licence ODbL. L’étiquette du produit fait toujours foi.
