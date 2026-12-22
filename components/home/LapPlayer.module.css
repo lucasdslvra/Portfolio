@@ -1,6 +1,7 @@
 /* Habillage TV en unités de fenêtre : --u suit la taille de l'écran. */
 .player {
   --u: clamp(7px, min(1vw, 1.7vh), 17px);
+  --bar: 72px;
 
   position: fixed;
   inset: 0;
@@ -163,7 +164,7 @@
 
 .lower {
   left: calc(var(--u) * 2.4);
-  bottom: calc(var(--u) * 2.4 + 72px);
+  bottom: calc(var(--u) * 2.4 + var(--bar));
   width: min(calc(var(--u) * 54), calc(100vw - 48px));
 }
 
@@ -223,7 +224,7 @@
 
 .telemetry {
   right: calc(var(--u) * 2.4);
-  bottom: calc(var(--u) * 2.4 + 72px);
+  bottom: calc(var(--u) * 2.4 + var(--bar));
   width: calc(var(--u) * 27);
   padding: calc(var(--u) * 1) calc(var(--u) * 1.2);
   background: var(--tv-panel);
@@ -314,7 +315,7 @@
   display: flex;
   align-items: center;
   gap: 20px;
-  height: 72px;
+  height: var(--bar);
   padding: 0 max(16px, calc(var(--u) * 2.4));
   background: rgba(255, 255, 255, 0.98);
   border-top: 1px solid var(--ink);
@@ -410,26 +411,35 @@
   color: var(--red);
 }
 
-@media (max-width: 820px) {
+/* ——— Téléphone tenu debout ——— */
+
+@media (max-width: 820px) and (orientation: portrait) {
   .player {
-    --u: clamp(8px, 2.2vw, 13px);
+    --u: clamp(6px, 1.7vw, 12px);
+    --bar: 104px;
   }
 
   .badge {
-    left: 16px;
-    top: 16px;
+    left: 12px;
+    top: 12px;
   }
 
   .player .inset {
-    left: 16px;
-    top: 52px;
-    width: 44vw;
+    left: 12px;
+    top: 44px;
+    width: 36vw;
   }
 
   .times {
-    right: 16px;
-    top: 52px;
-    width: calc(56vw - 44px);
+    right: 12px;
+    top: 12px;
+    width: 38vw;
+    min-width: 132px;
+  }
+
+  .chrono,
+  .record {
+    font-size: 12px;
   }
 
   .map {
@@ -437,22 +447,35 @@
   }
 
   .telemetry {
-    right: 16px;
-    bottom: 128px;
+    right: 12px;
+    bottom: calc(var(--bar) + 12px);
   }
 
   .lower {
-    left: 16px;
-    bottom: calc(128px + var(--u) * 12.5);
-    width: calc(100vw - 32px);
+    left: 12px;
+    bottom: calc(var(--bar) + var(--u) * 12 + 24px);
+    width: calc(100vw - 24px);
+  }
+
+  .titles small {
+    font-size: 12px;
+  }
+
+  .lower p {
+    font-size: 14px;
+  }
+
+  /* Dans les vues 3D, le texte du projet cacherait la voiture. */
+  .player:not([data-view='board']) .lower p {
+    display: none;
   }
 
   .bar {
     flex-wrap: wrap;
     align-content: center;
-    gap: 0 12px;
-    height: 112px;
-    padding: 4px 16px;
+    gap: 4px 12px;
+    padding: 4px 12px;
+    font-size: 14px;
   }
 
   .timeline {
@@ -465,8 +488,222 @@
 
   .player .views button {
     flex: 1;
-    height: 38px;
-    padding: 0 6px;
+    padding: 0 4px;
+  }
+
+  /* À bord : la vidéo entière en haut, l'habillage en dessous plutôt que par-dessus. */
+  .player[data-view='board']:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto calc(100vw * 9 / 16) auto auto auto minmax(0, 1fr) var(--bar);
+    gap: 12px 0;
+    padding-top: 12px;
+    background: var(--ink);
+  }
+
+  .player[data-view='board'] > * {
+    position: static;
+    width: auto;
+    margin: 0 12px;
+  }
+
+  .player[data-view='board'] .badge {
+    grid-area: 1 / 1 / auto / span 2;
+    width: fit-content;
+  }
+
+  .player[data-view='board'] .inset {
+    grid-area: 2 / 1 / auto / span 2;
+    margin: 0;
+  }
+
+  .player[data-view='board'] .times {
+    display: contents;
+  }
+
+  .player[data-view='board'] .chrono {
+    grid-area: 3 / 1;
+    margin-left: 12px;
+    background: #2a2a2a;
+  }
+
+  .player[data-view='board'] .record {
+    grid-area: 3 / 2;
+    margin-right: 12px;
+  }
+
+  .player[data-view='board'] .telemetry {
+    grid-area: 4 / 1 / auto / span 2;
+    background: #2a2a2a;
+  }
+
+  .player[data-view='board'] .lower {
+    grid-area: 5 / 1 / auto / span 2;
+  }
+
+  .player[data-view='board'] .lower p {
+    width: auto;
+    background: #2a2a2a;
+  }
+
+  .player[data-view='board'] .bar {
+    grid-area: 7 / 1 / auto / span 2;
+    margin: 0;
+  }
+}
+
+/* Écran assez haut : la carte prend la place restante. */
+@media (max-width: 820px) and (orientation: portrait) and (min-height: 700px) {
+  .player[data-view='board'] .map {
+    grid-area: 6 / 1 / auto / span 2;
+    display: grid;
+    place-items: center;
+    min-height: 0;
+    margin: 0 12px;
+    padding: 12px;
+  }
+
+  .player[data-view='board'] .map svg {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .player[data-view='board'] .map p {
+    display: none;
+  }
+}
+
+/* Petit écran : le badge passe sur la vidéo pour que tout tienne sans défiler. */
+@media (max-width: 820px) and (orientation: portrait) and (max-height: 620px) {
+  .player[data-view='board']:not([hidden]) {
+    grid-template-rows: 0 calc(100vw * 9 / 16) auto auto auto minmax(var(--bar), 1fr);
+    gap: 8px 0;
+    padding-top: 0;
+  }
+
+  .player[data-view='board'] .badge {
+    grid-row: 2;
+    align-self: start;
+    z-index: 1;
+    margin-top: 8px;
+  }
+
+  .player[data-view='board'] .bar {
+    grid-row: 6;
+    align-self: end;
+  }
+}
+
+@media (max-width: 820px) and (orientation: portrait) and (max-height: 500px) {
+  .player[data-view='board'] .lower {
+    display: none;
+  }
+}
+
+/* ——— Téléphone couché : barre plus fine, vidéo entière entre deux colonnes ——— */
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .player {
+    --u: clamp(5px, 1.5vh, 7px);
+    --bar: 52px;
+    --side: clamp(132px, calc((100vw - (100vh - var(--bar)) * 16 / 9) / 2 - 16px), 200px);
+  }
+
+  .badge {
+    left: 8px;
+    top: 8px;
+    font-size: 11px;
+  }
+
+  .player .inset {
+    left: 8px;
+    top: 36px;
+    width: var(--side);
+  }
+
+  .times {
+    right: 8px;
+    top: 8px;
+    width: var(--side);
+    min-width: 0;
+  }
+
+  .chrono,
+  .record {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .map {
+    margin-top: 4px;
+    padding: 4px;
+  }
+
+  .map svg {
+    width: 100%;
+    height: calc(100vh - var(--bar) - 170px);
+    max-height: 110px;
+  }
+
+  .map p {
+    display: none;
+  }
+
+  .telemetry {
+    right: 8px;
+    bottom: calc(var(--bar) + 8px);
+    width: var(--side);
+  }
+
+  .dials {
+    gap: 6px;
+  }
+
+  .dials small {
+    letter-spacing: 0;
+  }
+
+  .dials .gear small {
+    display: none;
+  }
+
+  .lower {
+    left: 8px;
+    bottom: calc(var(--bar) + 8px);
+    width: var(--side);
+  }
+
+  .titles strong {
+    font-size: 16px;
+  }
+
+  .titles small,
+  .lower p {
+    font-size: 12px;
+  }
+
+  .player:not([data-view='board']) .lower p {
+    display: none;
+  }
+
+  .player:not([data-view='board']) .lower {
+    width: auto;
+  }
+
+  .bar {
+    gap: 12px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+
+  .player[data-view='board'] .inset {
+    inset: 0 0 var(--bar);
+    background: var(--ink);
+  }
+
+  .player[data-view='board'] .inset video {
+    object-fit: contain;
   }
 }
 
