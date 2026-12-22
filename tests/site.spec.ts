@@ -99,6 +99,11 @@ test.describe('Accueil', () => {
     await player.getByRole('slider').fill('45');
     await expect(title).toHaveText('Hot lap');
 
+    // À la ligne d'arrivée, le tour repart sans s'arrêter.
+    await player.getByRole('slider').fill('100');
+    await expect(player.locator('[data-lap="chrono"]')).toHaveText(/^0:0/, { timeout: 15_000 });
+    await expect(player.getByRole('button', { name: 'Pause' })).toBeVisible();
+
     await page.keyboard.press('Escape');
     await expect(player).toBeHidden();
     await expect(opener).toBeFocused();

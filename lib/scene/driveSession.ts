@@ -57,6 +57,8 @@ export function createDriveSession({ get, track, decor, gearbox, lap, sound, onC
   /** Temps écoulé depuis l'allumage du premier feu, et instant de l'extinction (s). */
   let countdown = 0;
   let go = 0;
+  /** Feux allumés. */
+  let lit = 0;
   let time = 0;
   let laps = 0;
   let bestTime = Infinity;
@@ -90,7 +92,7 @@ export function createDriveSession({ get, track, decor, gearbox, lap, sound, onC
 
   const restart = () => {
     drive.reset(GRID_M);
-    countdown = time = laps = resultLeft = 0;
+    countdown = time = laps = resultLeft = lit = 0;
     go = LIGHT_STEP * lamps.length + HOLD_MIN + Math.random() * HOLD_SPREAD;
     lights.hidden = hint.hidden = false;
     result.hidden = true;
@@ -133,12 +135,13 @@ export function createDriveSession({ get, track, decor, gearbox, lap, sound, onC
     },
     /** Chrono du tour en cours (s). */
     time: () => time,
+    lit: () => lit,
     pose: drive.pose,
     /** Avance d'une image et renvoie la télémétrie à afficher. */
     advance(dt: number): LapFrame {
       if (countdown < go) {
         countdown += dt;
-        const lit = countdown < go ? Math.floor(countdown / LIGHT_STEP) : 0;
+        lit = countdown < go ? Math.min(Math.floor(countdown / LIGHT_STEP), lamps.length) : 0;
         lamps.forEach((lamp, i) => {
           lamp.dataset.on = String(i < lit);
         });

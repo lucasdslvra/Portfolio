@@ -36,7 +36,7 @@ export function LapPlayer({ media, projectCount }: Props) {
       hidden
     >
       <div className={styles.inset}>
-        <video data-lap="film" muted playsInline preload="none" poster={media.poster} disablePictureInPicture tabIndex={-1}>
+        <video data-lap="film" muted loop playsInline preload="none" poster={media.poster} disablePictureInPicture tabIndex={-1}>
           {media.clipWebm && <source src={media.clipWebm} type="video/webm" />}
           <source src={media.clip} type="video/mp4" />
         </video>

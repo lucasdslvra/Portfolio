@@ -61,9 +61,13 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
     resetCamera() {
       rig = null;
     },
-    /** `driven` : voiture conduite par le visiteur ; sinon elle suit la trajectoire du tour enregistré. */
-    render(frame: LapFrame, dt: number, view: RaceView, viewport: RaceViewport, driven: CarPose | null) {
-      const { scene, carAt, follow } = prepare();
+    /**
+     * `driven` : voiture conduite par le visiteur ; sinon elle suit la trajectoire du tour enregistré.
+     * `lit` : colonnes allumées sur le portique des feux.
+     */
+    render(frame: LapFrame, dt: number, view: RaceView, viewport: RaceViewport, driven: CarPose | null, lit: number) {
+      const { scene, carAt, follow, setLights } = prepare();
+      setLights(lit);
       const { step, trackHeight } = track;
       const heli = view === 'heli';
       const { position: p, heading, pitch, curvature, u, along, rolled, rough } = driven ?? replayPose(carAt, frame.distance);

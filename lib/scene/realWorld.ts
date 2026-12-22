@@ -17,6 +17,8 @@ import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
 
 const GRASS_TILE = 14;
+const LAMP_OFF = '#3a0d0e';
+const LAMP_ON = '#ff3b2e';
 /** Côté des dalles du décor (m), et nombre d'indices à partir duquel un maillage est découpé. */
 const TILE = 260;
 const TILE_FROM = 6000;
@@ -620,6 +622,8 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     fixed.add(group);
     return group;
   };
+  /** Feux du départ, une colonne après l'autre : la lampe et son halo. */
+  const lights: { lamp: THREE.MeshBasicMaterial; halo: THREE.MeshBasicMaterial }[] = [];
   {
     const group = place(0, 0);
     const checks = texture(
@@ -641,14 +645,33 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     line.castShadow = false;
     for (const s of [-1, 1]) add(group, new THREE.BoxGeometry(0.5, 7.6, 0.5), ink, 9, 3.6, s * 8.4);
     add(group, new THREE.BoxGeometry(0.9, 1.3, 17.3), ink, 9, 7, 0);
-    const lamp = new THREE.MeshBasicMaterial({ color: '#4a1012' });
+    const glow = texture(
+      64,
+      64,
+      (ctx, w) => {
+        const gradient = ctx.createRadialGradient(w / 2, w / 2, w * 0.14, w / 2, w / 2, w / 2);
+        gradient.addColorStop(0, '#d8261c');
+        gradient.addColorStop(0.4, '#4a0d09');
+        gradient.addColorStop(1, '#000');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, w, w);
+      },
+      false,
+    );
     for (let i = 0; i < 5; i++) {
       const z = (i - 2) * 1.35;
+      const lamp = new THREE.MeshBasicMaterial({ color: LAMP_OFF, toneMapped: false });
+      const halo = new THREE.MeshBasicMaterial({
+        map: glow, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false, toneMapped: false, visible: false,
+      });
+      lights.push({ lamp, halo });
       add(group, new THREE.BoxGeometry(0.7, 1.7, 0.9), ink, 9, 5.6, z);
       for (const y of [6, 5.25]) {
-        const light = add(group, new THREE.CircleGeometry(0.29, 16), lamp, 8.64, y, z);
-        light.rotation.y = -Math.PI / 2;
-        light.castShadow = false;
+        for (const [radius, material, x] of [[0.29, lamp, 8.64], [0.95, halo, 8.6]] as const) {
+          const disc = add(group, new THREE.CircleGeometry(radius, 20), material, x, y, z);
+          disc.rotation.y = -Math.PI / 2;
+          disc.castShadow = disc.receiveShadow = false;
+        }
       }
     }
   }
@@ -698,6 +721,13 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const t = dir(path, u);
       const offset = lineAt(u);
       return [p[0] * M - t[1] * offset, trackHeight(u), p[1] * M + t[0] * offset];
+    },
+    /** Allume les `lit` premières colonnes du portique. */
+    setLights(lit: number) {
+      lights.forEach(({ lamp, halo }, i) => {
+        lamp.color.set(i < lit ? LAMP_ON : LAMP_OFF);
+        halo.visible = i < lit;
+      });
     },
     /** Ciel centré sur la caméra, ombres calculées sur `half` mètres autour de la voiture. */
     follow(car: THREE.Vector3, camera: THREE.Vector3, half: number) {

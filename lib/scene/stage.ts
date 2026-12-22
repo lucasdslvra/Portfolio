@@ -695,7 +695,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         const view = player.view();
         if (view === 'board') return;
         car.brake(frame.brake > BRAKING);
-        race.render(frame, dt, view, { width, height, canvasHeight, narrow }, player.pose());
+        race.render(frame, dt, view, { width, height, canvasHeight, narrow }, player.pose(), player.lit());
         return;
       }
       const goal = readScroll();

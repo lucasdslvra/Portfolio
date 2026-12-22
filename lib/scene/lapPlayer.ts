@@ -211,7 +211,6 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
     if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
   };
   const togglePlay = () => {
-    if (!playing && time >= lap.duration - 0.05) jump(0);
     setPlaying(!playing);
   };
 
@@ -306,6 +305,8 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
     },
     /** Voiture conduite par le visiteur ; null pendant le replay. */
     pose: (): CarPose | null => (drive.isActive() ? drive.pose() : null),
+    /** Feux de départ allumés, à montrer aussi sur le portique du circuit. */
+    lit: () => (drive.isActive() ? drive.lit() : 0),
     close,
     /** Ouvre le tour complet, ou monte à bord au début du virage d'un projet. */
     open(project?: SceneProject) {
@@ -334,15 +335,15 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
       if (playing && !waiting) {
         time += dt;
         if (filmReady && !film.paused) {
-          const drift = film.currentTime - time;
+          // La vidéo boucle elle aussi : autour de la ligne, l'une peut être passée au tour suivant avant l'autre.
+          let drift = film.currentTime - time;
+          if (Math.abs(drift) > lap.duration / 2) drift -= Math.sign(drift) * lap.duration;
           if (Math.abs(drift) <= MAX_DRIFT) time += drift * 0.12;
           else if (view === 'board') time = film.currentTime;
           else film.currentTime = time;
         }
-        if (time >= lap.duration) {
-          time = lap.duration;
-          setPlaying(false);
-        }
+        // Tour bouclé : on repart pour un tour, sans arrêt ni saut de caméra.
+        time = (time + lap.duration) % lap.duration;
       }
       const frame = lap.at(time);
       updateHud(frame, time);
