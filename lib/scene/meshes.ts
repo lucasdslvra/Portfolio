@@ -56,6 +56,56 @@ export function mergeStatic(root: THREE.Object3D): void {
   }
 }
 
+/**
+ * Découpe un grand maillage en dalles de `size` mètres : la carte graphique ne reçoit que celles du champ.
+ * Les triangles gardent leur place, leurs normales et leur matière.
+ */
+export function splitInTiles(mesh: THREE.Mesh<THREE.BufferGeometry>, size: number): void {
+  const { geometry, parent } = mesh;
+  const { index } = geometry;
+  if (!index || !parent) return;
+  const { position } = geometry.attributes;
+  const tiles = new Map<string, number[]>();
+  for (let i = 0; i < index.count; i += 3) {
+    const corners = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+    const tileOf = (axis: 'getX' | 'getZ') => Math.floor(corners.reduce((sum, v) => sum + position[axis](v), 0) / 3 / size);
+    const key = `${tileOf('getX')},${tileOf('getZ')}`;
+    const tile = tiles.get(key);
+    if (tile) tile.push(...corners);
+    else tiles.set(key, corners);
+  }
+  if (tiles.size < 2) return;
+
+  tiles.forEach((corners) => {
+    /** Ancien numéro de sommet → nouveau, dans l'ordre de rencontre. */
+    const kept = new Map<number, number>();
+    const order = corners.map((vertex) => {
+      const known = kept.get(vertex);
+      if (known !== undefined) return known;
+      kept.set(vertex, kept.size);
+      return kept.size - 1;
+    });
+    const vertices = Array.from(kept.keys());
+    const tile = new THREE.BufferGeometry();
+    for (const [name, { array, itemSize }] of Object.entries(geometry.attributes as Record<string, THREE.BufferAttribute>)) {
+      const values = new Float32Array(vertices.length * itemSize);
+      vertices.forEach((vertex, i) => {
+        for (let k = 0; k < itemSize; k++) values[i * itemSize + k] = array[vertex * itemSize + k];
+      });
+      tile.setAttribute(name, new THREE.BufferAttribute(values, itemSize));
+    }
+    tile.setIndex(order);
+    const part = new THREE.Mesh(tile, mesh.material);
+    part.position.copy(mesh.position);
+    part.castShadow = mesh.castShadow;
+    part.receiveShadow = mesh.receiveShadow;
+    part.renderOrder = mesh.renderOrder;
+    parent.add(part);
+  });
+  mesh.removeFromParent();
+  geometry.dispose();
+}
+
 function mergeGeometries(meshes: THREE.Mesh[], inverse: THREE.Matrix4): THREE.BufferGeometry {
   const vertexCount = (g: THREE.BufferGeometry) => g.attributes.position.count;
   const indexCount = (g: THREE.BufferGeometry) => g.index?.count ?? vertexCount(g);

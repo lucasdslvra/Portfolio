@@ -39,3 +39,8 @@ export function formatLapTime(seconds: number): string {
   const ms = Math.floor((safe * 1000) % 1000);
   return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
+
+/** Écart au chrono, « 4,312 s » */
+export function formatDelta(seconds: number): string {
+  return `${seconds.toFixed(3).replace('.', ',')} s`;
+}

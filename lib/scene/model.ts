@@ -6,8 +6,6 @@ import { blockGeometry, canvasTexture, geometryFrom, gridIndex, hasDarkSeats, me
 import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
 
-/** Relief triplé pour qu'il se lise sur la maquette. */
-const RELIEF = 3;
 /** Demi-largeur de la piste, élargie elle aussi. */
 const HALF_WIDTH = 0.24;
 /** Échelle verticale des bâtiments (unités par mètre). */
@@ -107,8 +105,8 @@ export function buildModel(
   { lite, anisotropy }: Quality,
 ) {
   const { path, at, dir, uOf, unit, step, grid } = track;
-  /** Altitude (m) → hauteur dans la maquette. */
-  const lift = (height: number) => ((height - 7.2) / M) * RELIEF;
+  /** Altitude (m) → hauteur dans la maquette, à la même échelle que les distances : 29 m de dénivelé, 6 % de pente au plus. */
+  const lift = (height: number) => (height - 7.2) / M;
   const heightAt = (u: number) => lift(track.trackHeight(u));
   const ground = (x: number, z: number) => lift(track.groundHeight(x, z));
 

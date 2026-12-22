@@ -1,6 +1,7 @@
 // Assemble le tour complet (hot lap de l'accueil) à partir des clips des dix virages,
 // déjà encodés dans public/clips/ (npm run clips:encode puis npm run telemetry:split) :
-//   tour.mp4 / tour.webm : les clips mis bout à bout, sans réencodage (ffmpeg, concat) ;
+//   tour.mp4 / tour.webm : les clips mis bout à bout, sans réencodage (ffmpeg, concat),
+//                          avec le son des vidéos d'origine (clips-source/, les clips publiés sont muets) ;
 //   tour.jpg             : poster (première image) ;
 //   tour.json            : la télémétrie des clips, recalée sur le temps de la vidéo du tour.
 //
@@ -13,12 +14,15 @@ import { CORNERS } from '../lib/circuit.ts';
 import { validateTelemetry, type Telemetry, type TelemetrySample } from '../lib/telemetry.ts';
 
 const DIR = join('public', 'clips');
+const SOURCES = 'clips-source';
 const OUT = 'tour';
 
 const names = CORNERS.map((c) => `${c.turn.split('-')[0].padStart(2, '0')}-${c.id}`);
-const missing = names.flatMap((n) => ['mp4', 'webm', 'json'].map((ext) => `${n}.${ext}`)).filter((f) => !existsSync(join(DIR, f)));
+const missing = names
+  .flatMap((n) => [...['mp4', 'webm', 'json'].map((ext) => join(DIR, `${n}.${ext}`)), join(SOURCES, `${n}.mp4`)])
+  .filter((f) => !existsSync(f));
 if (missing.length) {
-  console.error(`Fichiers manquants dans ${DIR}/ : ${missing.join(', ')}`);
+  console.error(`Fichiers manquants : ${missing.join(', ')}`);
   process.exit(1);
 }
 
@@ -34,13 +38,38 @@ function duration(file: string): number {
 }
 
 // 1. Vidéos : concaténation sans réencodage (même codec et mêmes réglages pour tous les clips).
+//    Son : chaque piste est étirée à la durée exacte de son clip (moins de 0,7 %, inaudible) pour rester
+//    calée sur l'image, sans blanc entre deux clips.
+//    L'enregistreur a capté le son en retard sur l'image (mesuré aux passages de rapport affichés au
+//    tableau de bord) : on l'avance d'autant.
+//    L'enregistrement est très bas (crêtes à −25 dB) : on le remonte de 22 dB.
+const SOUND_LAG = 0.09;
+let total = 0;
+const tracks = names.map((n, i) => {
+  const target = duration(join(DIR, `${n}.mp4`));
+  total += target;
+  const [rate, length] = execFileSync('ffprobe', [
+    '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=sample_rate,duration', '-of', 'csv=p=0', join(SOURCES, `${n}.mp4`),
+  ]).toString().trim().split(',').map(Number);
+  const stretched = Math.round((rate * length) / target);
+  return `[${i + 1}:a]asetpts=PTS-STARTPTS,asetrate=${stretched},aresample=48000,apad,atrim=0:${target.toFixed(5)}[a${i}]`;
+});
+const mix = `${tracks.join(';')};${names.map((_, i) => `[a${i}]`).join('')}concat=n=${names.length}:v=0:a=1,` +
+  `atrim=start=${SOUND_LAG},asetpts=PTS-STARTPTS,volume=22dB,apad,atrim=0:${total.toFixed(5)}[son]`;
+const sources = names.flatMap((n) => ['-i', join(SOURCES, `${n}.mp4`)]);
+const codecs = {
+  mp4: ['-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart'],
+  webm: ['-c:a', 'libopus', '-b:a', '96k'],
+};
 const tmp = mkdtempSync(join(tmpdir(), 'lap-'));
 try {
   for (const ext of ['mp4', 'webm'] as const) {
     const list = join(tmp, `${ext}.txt`);
     writeFileSync(list, names.map((n) => `file '${resolve(DIR, `${n}.${ext}`)}'`).join('\n'));
-    const extra = ext === 'mp4' ? ['-movflags', '+faststart'] : [];
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', ...extra, join(DIR, `${OUT}.${ext}`)]);
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, ...sources,
+      '-filter_complex', mix, '-map', '0:v', '-map', '[son]', '-c:v', 'copy', ...codecs[ext], join(DIR, `${OUT}.${ext}`),
+    ]);
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
