@@ -108,6 +108,39 @@ test.describe('Accueil', () => {
     await expect(player.locator('[data-lap="chrono"]')).toHaveText(/^1:1\d\./);
   });
 
+  test('sur téléphone, la vue « À bord » montre la vidéo entière avec l’habillage à côté', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await openHome(page);
+    await page.getByRole('button', { name: 'Lancer un hot lap' }).first().click();
+    const player = page.getByRole('dialog', { name: 'Replay du tour' });
+    await player.getByRole('button', { name: 'À bord', exact: true }).click();
+    await player.getByRole('slider').fill('75');
+    const box = async (name: string) => {
+      const rect = await player.locator(`[data-lap="${name}"]`).boundingBox();
+      if (!rect) throw new Error(`${name} n’est pas affiché`);
+      return rect;
+    };
+
+    for (const [width, height] of [[390, 844], [390, 664], [375, 553], [360, 560]]) {
+      await page.setViewportSize({ width, height });
+      const film = await box('film');
+      expect(film.width).toBeCloseTo(width, 0);
+      expect(film.width / film.height).toBeCloseTo(16 / 9, 1);
+      // Chrono, vitesse, texte puis commandes se suivent sous la vidéo, sans se chevaucher.
+      let bottom = film.y + film.height;
+      for (const name of ['chrono', 'speed', 'short', 'seek']) {
+        const rect = await box(name);
+        expect(rect.y).toBeGreaterThanOrEqual(bottom - 1);
+        bottom = rect.y + rect.height;
+      }
+      await expect(player.getByRole('button', { name: 'Quitter' })).toBeInViewport({ ratio: 1 });
+    }
+
+    await page.setViewportSize({ width: 844, height: 340 });
+    await expect(player.locator('[data-lap="film"]')).toHaveCSS('object-fit', 'contain');
+    await expect(player.getByRole('button', { name: 'Quitter' })).toBeInViewport({ ratio: 1 });
+  });
+
   test('la 404 ramène à la scène, et le bouton Retour fonctionne', async ({ page }) => {
     await page.goto('/cette-page-nexiste-pas');
     await page.getByRole('link', { name: 'Revenir sur la piste' }).click();
