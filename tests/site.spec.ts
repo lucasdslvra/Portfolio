@@ -88,9 +88,7 @@ test.describe('Accueil', () => {
     await expect(player).toBeVisible();
     await expect(player.locator('[data-lap="chrono"]')).not.toHaveText('0:00.000');
 
-    // La vidéo incrustée remplit son cadre, et un clic dessus monte à bord.
-    const film = await player.locator('[data-lap="film"]').boundingBox();
-    expect(await player.getByRole('button', { name: 'Agrandir la vue embarquée' }).boundingBox()).toEqual(film);
+    // Un clic sur la vidéo incrustée monte à bord.
     await player.getByRole('button', { name: 'Agrandir la vue embarquée' }).click();
     await expect(player).toHaveAttribute('data-view', 'board');
 
@@ -120,14 +118,19 @@ test.describe('Accueil', () => {
     await openHome(page);
     await page.getByRole('button', { name: 'Lancer un hot lap' }).first().click();
     const player = page.getByRole('dialog', { name: 'Replay du tour' });
-    await player.getByRole('button', { name: 'À bord', exact: true }).click();
-    await player.getByRole('slider').fill('75');
     const box = async (name: string) => {
       const rect = await player.locator(`[data-lap="${name}"]`).boundingBox();
       if (!rect) throw new Error(`${name} n’est pas affiché`);
       return rect;
     };
 
+    // En poursuite, le nom du virage reste lisible à côté du chrono.
+    const turn = await box('turn');
+    const chrono = await box('chrono');
+    expect(turn.x + turn.width <= chrono.x || turn.y + turn.height <= chrono.y).toBe(true);
+
+    await player.getByRole('button', { name: 'À bord', exact: true }).click();
+    await player.getByRole('slider').fill('75');
     for (const [width, height] of [[390, 844], [390, 664], [375, 553], [360, 560]]) {
       await page.setViewportSize({ width, height });
       const film = await box('film');

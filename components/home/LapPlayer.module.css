@@ -187,6 +187,7 @@
 }
 
 .number {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   padding: calc(var(--u) * 0.6) calc(var(--u) * 1.4);
@@ -444,9 +445,10 @@
     width: 36vw;
   }
 
+  /* Sous le badge : un nom de virage long passerait sous le chrono. */
   .times {
     right: 12px;
-    top: 12px;
+    top: 44px;
     width: 38vw;
     min-width: 132px;
   }
@@ -463,6 +465,7 @@
   .telemetry {
     right: 12px;
     bottom: calc(var(--bar) + 12px);
+    width: max(190px, calc(var(--u) * 27));
   }
 
   .lower {
