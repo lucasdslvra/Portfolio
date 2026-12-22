@@ -6,7 +6,7 @@ import type { ProjectSummary } from '../types';
 import type { CarAssets, SceneData } from './types';
 
 const car = (suffix: string): CarAssets => ({
-  mesh: versioned(`/3d/car${suffix}.json`),
+  mesh: versioned(`/3d/car${suffix}.bin`),
   body: versioned(`/3d/car-body${suffix}.webp`),
   trim: versioned(`/3d/car-trim${suffix}.webp`),
   surface: versioned('/3d/car-mr.webp'),

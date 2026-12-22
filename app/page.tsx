@@ -1,5 +1,6 @@
 import { HomeStage } from '@/components/home/HomeStage';
 import { SceneCredits } from '@/components/home/SceneCredits';
+import { ScenePreloads } from '@/components/home/ScenePreloads';
 import { ProjectReader } from '@/components/reader/ProjectReader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteNav } from '@/components/SiteNav';
@@ -12,6 +13,7 @@ import styles from './page.module.css';
 
 export default function HomePage() {
   const projects = getProjects();
+  const scene = getSceneData(projects);
   const lap = {
     ...HOT_LAP,
     clip: versioned(HOT_LAP.clip),
@@ -33,11 +35,12 @@ export default function HomePage() {
 
   return (
     <>
+      <ScenePreloads assets={scene.assets} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(personJsonLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(projectsJsonLd(projects)) }} />
       <HomeStage
         projects={projects}
-        scene={getSceneData(projects)}
+        scene={scene}
         lap={lap}
         intro={intro}
         nav={<SiteNav home />}

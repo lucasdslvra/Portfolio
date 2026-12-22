@@ -29,6 +29,10 @@ type Props = {
   readers: ReactNode;
 };
 
+/** Le code de la scène est demandé dès le chargement de la page, avant l'hydratation. */
+const importStage = () => import('@/lib/scene/stage');
+if (typeof window !== 'undefined') importStage().catch(() => undefined);
+
 /** loading : la scène se prépare ; ready : elle est affichée ; flat : pas de WebGL, page classique. */
 type State = 'loading' | 'ready' | 'flat';
 
@@ -64,11 +68,13 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
     if (!root) return;
     let cancelled = false;
     const start = async () => {
-      const { loadStage } = await import('@/lib/scene/stage');
+      const { loadStage } = await importStage();
       const stage = await loadStage(scene);
       if (cancelled) return;
       handleRef.current = stage.attach({ root, onPick: setPicked, onLost: () => setState('flat') });
       setState('ready');
+      // La voiture et le premier clip finissent d'arriver derrière les feux.
+      await stage.settled;
     };
     const task = start().catch((error) => {
       console.warn('[scène 3D] affichage classique', error);

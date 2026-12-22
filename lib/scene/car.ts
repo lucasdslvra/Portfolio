@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { loadTexture } from './meshes';
 import type { CarAssets, Quality } from './types';
 
-/** Un maillage compressé : nombre de sommets et d'indices, octets par indice, puis position de chaque tableau. */
-type PackedMesh = { v: number; i: number; w: 2 | 4; P: number; N: number; U: number; I: number };
-type PackedCar = { scale: number; mesh: Record<string, PackedMesh>; data: string };
+/** Position et taille d'un tableau compressé dans le fichier (octets). */
+type Chunk = [offset: number, length: number];
+/** Un maillage : nombre de sommets et d'indices, puis positions, normales, UV et indices compressés (meshoptimizer). */
+type PackedMesh = { v: number; i: number; P: Chunk; N: Chunk; U: Chunk; I: Chunk };
+type PackedCar = { scale: number; mesh: Record<string, PackedMesh> };
 
 export type Wheel = { hub: THREE.Group; spin: THREE.Group; radius: number; front: boolean; side: number };
 
@@ -16,16 +19,35 @@ const AXLES = [
   { x: -1.2911, radius: 0.3514, z: 0.8665, front: false },
 ];
 
-function unpack(buffer: ArrayBuffer, mesh: PackedMesh, scale: number): THREE.BufferGeometry {
-  const packed = new Int16Array(buffer, mesh.P, mesh.v * 3);
-  const position = Float32Array.from(packed, (value) => (value / 32767) * scale);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(buffer, mesh.N, mesh.v * 3), 3, true));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(buffer, mesh.U, mesh.v * 2), 2, true));
-  const Index = mesh.w === 2 ? Uint16Array : Uint32Array;
-  geometry.setIndex(new THREE.BufferAttribute(new Index(buffer, mesh.I, mesh.i), 1));
-  return geometry;
+/** Fichier d'une voiture : taille de l'en-tête (4 octets), en-tête JSON, puis tableaux compressés. */
+async function loadGeometries(url: string): Promise<Map<string, THREE.BufferGeometry>> {
+  const [response] = await Promise.all([fetch(url), MeshoptDecoder.ready]);
+  if (!response.ok) throw new Error(`${url} : ${response.status}`);
+  const buffer = await response.arrayBuffer();
+  const start = 4 + new DataView(buffer).getUint32(0, true);
+  const { scale, mesh } = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, start - 4))) as PackedCar;
+
+  /** Sommets : le compresseur les range par blocs de 4 octets, positions et normales ont une quatrième valeur inutile. */
+  const vertices = (count: number, stride: number, [offset, length]: Chunk) => {
+    const out = new Uint8Array(count * stride);
+    MeshoptDecoder.decodeVertexBuffer(out, count, stride, new Uint8Array(buffer, start + offset, length));
+    return out.buffer;
+  };
+  const unpack = ({ v, i, P, N, U, I }: PackedMesh): THREE.BufferGeometry => {
+    const packed = new Int16Array(vertices(v, 8, P));
+    const position = new Float32Array(v * 3);
+    for (let k = 0; k < position.length; k++) position[k] = (packed[Math.floor(k / 3) * 4 + (k % 3)] / 32767) * scale;
+    const index = new Uint8Array(i * 2);
+    MeshoptDecoder.decodeIndexBuffer(index, i, 2, new Uint8Array(buffer, start + I[0], I[1]));
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    const normals = new THREE.InterleavedBuffer(new Int8Array(vertices(v, 4, N)), 4);
+    geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(normals, 3, 0, true));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(vertices(v, 4, U)), 2, true));
+    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(index.buffer), 1));
+    return geometry;
+  };
+  return new Map(Object.entries(mesh).map(([name, packed]) => [name, unpack(packed)]));
 }
 
 /** Ombre de contact : un simple dégradé sous la voiture. */
@@ -87,14 +109,12 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
   let casting = false;
 
   const load = async () => {
-    const [packed, body, trim, surface] = await Promise.all([
-      fetch(assets.mesh).then((r) => r.json() as Promise<PackedCar>),
+    const [geometries, body, trim, surface] = await Promise.all([
+      loadGeometries(assets.mesh),
       loadTexture(assets.body, anisotropy, { flipY: false }),
       loadTexture(assets.trim, anisotropy, { flipY: false }),
       loadTexture(assets.surface, anisotropy, { flipY: false, srgb: false }),
     ]);
-    const buffer = Uint8Array.from(atob(packed.data), (c) => c.charCodeAt(0)).buffer;
-    const geometries = new Map(Object.entries(packed.mesh).map(([name, mesh]) => [name, unpack(buffer, mesh, packed.scale)]));
 
     const side = THREE.DoubleSide;
     const paint = lite
