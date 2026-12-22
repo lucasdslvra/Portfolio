@@ -9,6 +9,5 @@ export function toMapCorner(project: ProjectSummary): MapCorner {
     turn: project.corner.turn,
     segment: project.corner.segment,
     marker: project.corner.marker,
-    zoomOrigin: project.corner.zoomOrigin,
   };
 }

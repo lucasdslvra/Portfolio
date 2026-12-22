@@ -1,3 +1,5 @@
+import type { ProjectSummary } from './types';
+
 export const SITE_URL = 'https://ldasilveira.fr';
 export const SITE_NAME = 'Lucas Da Silveira';
 export const EMAIL = 'lucasdslvra@gmail.com';
@@ -69,3 +71,22 @@ export const personJsonLd = {
     },
   ],
 };
+
+/** Les projets de la page, chacun à l'adresse de son volet. */
+export const projectsJsonLd = (projects: ProjectSummary[]) => ({
+  '@context': 'https://schema.org',
+  '@graph': projects.map((project) => ({
+    '@type': 'CreativeWork',
+    name: project.title,
+    description: project.description,
+    url: `${SITE_URL}/${project.href}`,
+    datePublished: project.date.slice(0, 10),
+    inLanguage: 'fr-FR',
+    image: `${SITE_URL}${project.cover}`,
+    keywords: project.stack.join(', '),
+    genre: project.categoryLabel,
+    author: { '@id': `${SITE_URL}/#person` },
+    isPartOf: { '@id': `${SITE_URL}/#website` },
+    ...(project.links.code ? { codeRepository: project.links.code } : {}),
+  })),
+});

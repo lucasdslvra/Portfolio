@@ -41,7 +41,7 @@
   background: var(--ink);
   color: #fff;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   opacity: 0;
   transform: translateY(6px);
   transition:
@@ -109,7 +109,7 @@
   background: var(--ink);
   color: #fff;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 

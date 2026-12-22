@@ -1,0 +1,536 @@
+/*
+ * Accueil en 3D. Le canvas est fixe derrière la page ; chaque section est plus haute que la fenêtre
+ * et son contenu y reste collé pendant que la caméra se déplace (voir lib/scene/stage.ts).
+ * 820 px : même limite que NARROW dans lib/scene/stage.ts.
+ */
+.root {
+  --gutter-wide: max(24px, calc((100vw - 1360px) / 2));
+
+  flex: 1 0 auto;
+  overflow-x: clip;
+}
+
+.canvas {
+  position: fixed;
+  inset: 0;
+  height: 100vh;
+  height: 100lvh;
+  opacity: 0;
+  transition: opacity 400ms;
+}
+
+.root[data-state='ready'] .canvas {
+  opacity: 1;
+}
+
+.canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Voile blanc sous le texte, pour qu'il reste lisible devant la scène. */
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, #fff 26%, rgba(255, 255, 255, 0.86) 36%, transparent 52%);
+  transition: opacity 300ms;
+}
+
+.main {
+  position: relative;
+  z-index: 2;
+  transition: opacity 400ms 50ms;
+}
+
+/* Pendant un grand déplacement, le texte laisse la place à la caméra. */
+.main[data-away] {
+  opacity: 0;
+  transition: opacity 180ms;
+}
+
+.main[data-away],
+.main[data-away] * {
+  pointer-events: none !important;
+}
+
+.section {
+  height: calc((var(--hold) + var(--tail)) * 1vh);
+  padding-bottom: calc(var(--tail) * 1vh);
+}
+
+.section:focus {
+  outline: 0;
+}
+
+.stage {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  height: 100vh;
+  padding: 69px var(--gutter-wide) 0;
+  pointer-events: none;
+}
+
+.stage a,
+.stage button,
+.article,
+.intro,
+.list {
+  pointer-events: auto;
+}
+
+/* ——— Accueil ——— */
+
+.hero {
+  display: grid;
+  grid-template:
+    'intro map' auto
+    'list map' 1fr
+    'list lap' auto / minmax(340px, 420px) minmax(0, 1fr);
+  column-gap: 48px;
+  align-items: stretch;
+  padding-top: clamp(88px, 12vh, 132px);
+  padding-bottom: 28px;
+}
+
+/* Le décor déborde parfois sous la liste : un fond blanc la garde lisible. */
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: -1;
+  width: calc(var(--gutter-wide) + 500px);
+  background: linear-gradient(90deg, #fff 84%, transparent);
+}
+
+.intro {
+  grid-area: intro;
+  padding-bottom: clamp(14px, 2.6vh, 24px);
+}
+
+.list {
+  grid-area: list;
+  align-self: start;
+}
+
+.map {
+  grid-area: map;
+}
+
+.lapBar {
+  grid-area: lap;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.lapBar b {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.lapBar .button {
+  height: 44px;
+  font-size: 15px;
+}
+
+.pins {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 250ms;
+}
+
+.pins a {
+  position: absolute;
+  left: -22px;
+  top: -22px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  text-decoration: none;
+  pointer-events: auto;
+}
+
+/* ——— Projets, tour et contact ——— */
+
+.article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  width: min(36vw, 470px);
+}
+
+.article h2 {
+  font-size: clamp(38px, 4vw, 56px);
+  line-height: 1.02;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.article > p {
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}
+
+.article > .corner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 17px;
+  color: var(--ink);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  width: 100%;
+  font-size: 15px;
+  border-top: 1px solid var(--ink);
+}
+
+.facts > * {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.facts dt,
+.figures dt {
+  color: var(--text-muted);
+}
+
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  width: 100%;
+  padding-top: 16px;
+  border-top: 1px solid var(--ink);
+}
+
+.figures div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.figures dt {
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.figures dd {
+  font-size: 32px;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-top: 8px;
+}
+
+.button {
+  padding: 0 20px;
+}
+
+.external {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  min-height: 44px;
+}
+
+.contacts {
+  width: 100%;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--ink);
+}
+
+.contacts li {
+  border-bottom: 1px solid var(--rule);
+}
+
+.contacts a {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  min-height: 56px;
+  font-size: 19px;
+}
+
+.footer {
+  position: relative;
+  z-index: 3;
+  background: var(--bg);
+}
+
+/* ——— Hot lap : seuls la scène et le lecteur restent ——— */
+
+.root[data-lap] > header,
+.root[data-lap] .main,
+.root[data-lap] .footer,
+.root[data-lap] .pins,
+.root[data-lap] .veil {
+  visibility: hidden !important;
+  opacity: 0 !important;
+}
+
+.root[data-lap] .main * {
+  visibility: hidden !important;
+}
+
+/* ——— Sans WebGL : une page classique, avec le tracé et les captures ——— */
+
+.flatMap,
+.still {
+  display: none;
+}
+
+.root[data-state='flat'] .canvas,
+.root[data-state='flat'] .veil,
+.root[data-state='flat'] .pins,
+.root[data-state='flat'] .needsStage {
+  display: none;
+}
+
+.root[data-state='flat'] .section {
+  height: auto;
+  padding-bottom: 56px;
+}
+
+.root[data-state='flat'] .stage {
+  position: static;
+  height: auto;
+  gap: 48px;
+}
+
+.root[data-state='flat'] .flatMap {
+  display: block;
+  width: 100%;
+}
+
+.root[data-state='flat'] .still {
+  position: relative;
+  display: block;
+  flex: 1;
+  aspect-ratio: 16 / 10;
+}
+
+.still img {
+  object-fit: cover;
+  object-position: top;
+}
+
+/* Sans JavaScript, même mise en page. */
+@media (scripting: none) {
+  .canvas,
+  .veil,
+  .pins,
+  .needsStage {
+    display: none;
+  }
+
+  .section {
+    height: auto;
+    padding-bottom: 56px;
+  }
+
+  .stage {
+    position: static;
+    height: auto;
+  }
+
+  .flatMap {
+    display: block;
+    width: 100%;
+  }
+}
+
+/* ——— Écrans moyens et peu hauts ——— */
+
+@media (max-width: 1100px) and (min-width: 821px) {
+  .hero {
+    grid-template-columns: 320px minmax(0, 1fr);
+    column-gap: 28px;
+  }
+
+  .hero::before {
+    width: calc(var(--gutter-wide) + 380px);
+  }
+
+  .article {
+    width: 40vw;
+    gap: 12px;
+  }
+
+  .article > p {
+    font-size: 16px;
+  }
+
+  .veil {
+    background: linear-gradient(90deg, #fff 34%, rgba(255, 255, 255, 0.86) 42%, transparent 58%);
+  }
+}
+
+@media (min-width: 821px) and (max-height: 740px) {
+  .article {
+    gap: 12px;
+  }
+
+  .article > p {
+    font-size: 15px;
+  }
+
+  .article h2 {
+    font-size: 38px;
+  }
+}
+
+/* ——— Mobile : la scène en haut, le texte en bas ——— */
+
+@media (max-width: 820px) {
+  .root {
+    --gutter-wide: 16px;
+  }
+
+  .veil {
+    background: linear-gradient(
+      0deg,
+      #fff calc(var(--text-height, 400px) - 30px),
+      rgba(255, 255, 255, 0.85) var(--text-height, 400px),
+      transparent calc(var(--text-height, 400px) + 70px)
+    );
+  }
+
+  .stage {
+    align-items: flex-end;
+    height: 100svh;
+    padding-top: 60px;
+    padding-bottom: 20px;
+  }
+
+  .hero {
+    grid-template:
+      'intro' auto
+      'map' 1fr
+      'list' auto
+      'lap' auto / minmax(0, 1fr);
+    align-items: stretch;
+    padding-top: 80px;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  .hero::before {
+    display: none;
+  }
+
+  .intro {
+    padding-bottom: 0;
+  }
+
+  .list {
+    align-self: auto;
+  }
+
+  .lapBar {
+    padding-top: 12px;
+    border-top: 1px solid var(--ink);
+  }
+
+  .article {
+    width: 100%;
+    gap: 10px;
+  }
+
+  .article h2 {
+    font-size: 30px;
+  }
+
+  .article > p {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  .article > .corner {
+    font-size: 15px;
+  }
+
+  .facts {
+    font-size: 14px;
+  }
+
+  .facts > * {
+    padding: 5px 0;
+  }
+
+  .figures {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .figures dt {
+    font-size: 13px;
+  }
+
+  .figures dd {
+    font-size: 23px;
+  }
+
+  .actions {
+    gap: 4px 10px;
+  }
+
+  .button {
+    height: 44px;
+    padding: 0 15px;
+    font-size: 15px;
+  }
+
+  .contacts a {
+    min-height: 48px;
+    font-size: 17px;
+  }
+
+  .root[data-state='flat'] .stage {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 24px;
+  }
+
+  .root[data-state='flat'] .still {
+    flex: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas,
+  .veil,
+  .main,
+  .main[data-away],
+  .pins {
+    transition: none;
+  }
+}

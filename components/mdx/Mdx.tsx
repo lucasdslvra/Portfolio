@@ -10,13 +10,12 @@ function ArticleSection(props: ComponentPropsWithoutRef<'section'>) {
   return <section {...props} className={styles.section} />;
 }
 
-function Heading2({ children, ...props }: ComponentPropsWithoutRef<'h2'> & { 'data-n'?: string }) {
-  const n = props['data-n'];
+/** Les titres descendent d'un niveau : le titre du projet est lui-même un h2 dans la page. */
+function Heading2({ children, id }: ComponentPropsWithoutRef<'h2'>) {
   return (
-    <h2 id={props.id} className={styles.h2}>
-      {n && <span className={styles.n}>{n}</span>}
+    <h3 id={id} className={styles.h2}>
       {children}
-    </h2>
+    </h3>
   );
 }
 
@@ -47,10 +46,8 @@ function Table(props: ComponentPropsWithoutRef<'table'>) {
 }
 
 const components: MDXComponents = {
-  section: ArticleSection,
-  h2: Heading2,
-  h3: (props) => <h3 {...props} className={styles.h3} />,
-  h4: (props) => <h4 {...props} className={styles.h4} />,
+  h3: (props) => <h4 {...props} className={styles.h3} />,
+  h4: (props) => <h5 {...props} className={styles.h4} />,
   p: (props) => <p {...props} className={styles.p} />,
   ul: (props) => <ul {...props} className={styles.ul} />,
   ol: (props) => <ol {...props} className={styles.ol} />,
@@ -65,11 +62,18 @@ const components: MDXComponents = {
   Figure,
 };
 
-export function Mdx({ code }: { code: string }) {
+/** idPrefix : tous les articles sont dans la même page, leurs ancres doivent rester uniques. */
+export function Mdx({ code, idPrefix }: { code: string; idPrefix: string }) {
   const Content = getMDXComponent(code);
+  const prefixed = (id?: string) => id && `${idPrefix}-${id}`;
+  const scoped: MDXComponents = {
+    ...components,
+    section: (props) => <ArticleSection {...props} id={prefixed(props.id)} aria-labelledby={prefixed(props['aria-labelledby'])} />,
+    h2: (props) => <Heading2 {...props} id={prefixed(props.id)} />,
+  };
   return (
     <div className={styles.mdx}>
-      <Content components={components} />
+      <Content components={scoped} />
     </div>
   );
 }

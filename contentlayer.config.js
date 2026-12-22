@@ -179,6 +179,8 @@ export const Project = defineDocumentType(() => ({
 		status: { type: "string", required: true },
 		links: { type: "nested", of: Links },
 		cover: { type: "string", required: true },
+		// Captures montrées dans la scène 3D de l'accueil (deux au plus) ; la couverture par défaut.
+		shots: { type: "list", of: { type: "string" } },
 		onboard: { type: "nested", of: Onboard },
 	},
 	computedFields: {

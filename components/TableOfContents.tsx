@@ -1,4 +1,3 @@
-import { plural } from '@/lib/format';
 import type { TocEntry } from '@/lib/types';
 import styles from './TableOfContents.module.css';
 
@@ -8,7 +7,6 @@ function Links({ toc }: { toc: TocEntry[] }) {
       {toc.map((entry) => (
         <li key={entry.id}>
           <a href={`#${entry.id}`}>
-            <span className={styles.n}>{entry.n}</span>
             {entry.title}
           </a>
         </li>
@@ -23,7 +21,7 @@ export function TableOfContents({ toc, variant }: { toc: TocEntry[]; variant: 'd
   if (variant === 'mobile') {
     return (
       <details className={styles.details}>
-        <summary>Dans ce projet · {plural(toc.length, 'partie')}</summary>
+        <summary>Sommaire</summary>
         <nav aria-label="Sommaire">
           <Links toc={toc} />
         </nav>
@@ -31,10 +29,10 @@ export function TableOfContents({ toc, variant }: { toc: TocEntry[]; variant: 'd
     );
   }
   return (
-    <nav aria-labelledby="sommaire-titre" className={styles.desktop}>
-      <h2 id="sommaire-titre" className={styles.heading}>
-        Dans ce projet
-      </h2>
+    <nav aria-label="Sommaire" className={styles.desktop}>
+      <p className={styles.heading} aria-hidden="true">
+        Sommaire
+      </p>
       <Links toc={toc} />
     </nav>
   );

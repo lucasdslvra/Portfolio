@@ -1,0 +1,257 @@
+import { TELEMETRY_LINE_OFFSET_M, TRACK, TRACK_LENGTH_M } from '../circuit';
+import { pathPoints } from '../geometry';
+import { clamp, mix, type Pt } from './math';
+
+/** Points répartis régulièrement sur le tour. Une position `u` va de 0 à N. */
+export const N = 2400;
+/** Mètres par unité de la maquette (1 unité = 20 unités du SVG). */
+export const M = 31.61;
+
+/** Grille du terrain : un point tous les quarts d'unité. */
+const GRID = { x: -27.5, z: -22.5, step: 0.25, cols: 221, rows: 181 };
+
+export type Bend = { start: number; end: number; side: number; peak: number; apex: number };
+/** Vibreur : début, fin, côté, et s'il est à la corde ('inside') ou à l'entrée / sortie ('outside'). */
+export type Kerb = { start: number; end: number; side: number; kind: 'inside' | 'outside' };
+
+const index = (i: number) => ((i % N) + N) % N;
+
+/** Longueurs cumulées d'une ligne brisée. */
+function cumulative(points: Pt[]): number[] {
+  const out = [0];
+  for (let i = 1; i < points.length; i++) {
+    out.push(out[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+  }
+  return out;
+}
+
+/** Arc de Catmull-Rom centripète entre p1 et p2, échantillonné en 17 points. */
+function catmullRom(p0: Pt, p1: Pt, p2: Pt, p3: Pt): Pt[] {
+  const knots = [p0, p1, p2, p3];
+  const t = [0];
+  for (let i = 1; i < 4; i++) {
+    t.push(t[i - 1] + Math.sqrt(Math.hypot(knots[i][0] - knots[i - 1][0], knots[i][1] - knots[i - 1][1])) + 1e-6);
+  }
+  return Array.from({ length: 17 }, (_, i) => {
+    const x = mix(t[1], t[2], i / 16);
+    const between = (a: Pt, b: Pt, ta: number, tb: number): Pt => [
+      (a[0] * (tb - x) + b[0] * (x - ta)) / (tb - ta),
+      (a[1] * (tb - x) + b[1] * (x - ta)) / (tb - ta),
+    ];
+    const a = between(p0, p1, t[0], t[1]);
+    const b = between(p1, p2, t[1], t[2]);
+    const c = between(p2, p3, t[2], t[3]);
+    return between(between(a, b, t[0], t[2]), between(b, c, t[1], t[3]), t[1], t[2]);
+  });
+}
+
+/** Lissage gaussien d'une boucle fermée. */
+function blurLoop(points: Pt[], sigma: number): Pt[] {
+  const r = Math.ceil(sigma * 3);
+  const weights = Array.from({ length: r * 2 + 1 }, (_, i) => Math.exp((-(i - r) * (i - r)) / 2 / sigma / sigma));
+  const total = weights.reduce((a, b) => a + b, 0);
+  return points.map((_, i) => {
+    let x = 0;
+    let z = 0;
+    for (let j = -r; j <= r; j++) {
+      const p = points[(i + j + N) % N];
+      x += p[0] * weights[j + r];
+      z += p[1] * weights[j + r];
+    }
+    return [x / total, z / total];
+  });
+}
+
+/**
+ * Géométrie du circuit, commune à la maquette et aux vues du hot lap : le tracé du site (lib/circuit)
+ * lissé, son relief et le terrain autour. Altitudes en mètres au-dessus de 200 m.
+ */
+export function buildTrack(heights: number[], terrain: ArrayBuffer) {
+  const polygon = pathPoints(TRACK).map(([x, y]): Pt => [x, y]);
+  const count = polygon.length;
+  const lengths = cumulative([...polygon, polygon[0]]);
+  /** Longueur d'un pas du tour, en unités de la maquette puis en mètres. */
+  const unit = lengths[count] / 20 / N;
+  const step = unit * M;
+
+  // La courbe passe par les points du site et se parcourt à la même fraction que la télémétrie.
+  const arcs = polygon.map((_, i) => {
+    const [a, b, c, d] = [-1, 0, 1, 2].map((o) => polygon[(i + o + count) % count]);
+    const points = catmullRom(a, b, c, d);
+    return { points, lengths: cumulative(points) };
+  });
+  const base: Pt[] = [];
+  for (let i = 0, j = 1; i < N; i++) {
+    const target = (i / N) * lengths[count];
+    while (lengths[j] < target) j++;
+    const arc = arcs[j - 1];
+    const along = ((target - lengths[j - 1]) / (lengths[j] - lengths[j - 1])) * arc.lengths[16];
+    let m = 1;
+    while (m < 16 && arc.lengths[m] < along) m++;
+    const k = (along - arc.lengths[m - 1]) / (arc.lengths[m] - arc.lengths[m - 1]);
+    const [a, b] = [arc.points[m - 1], arc.points[m]];
+    base.push([(mix(a[0], b[0], k) - 340) / 20, (mix(a[1], b[1], k) - 240) / 20]);
+  }
+  const path = blurLoop(base, 3.2);
+  /** Tracé très lissé, pour une caméra qui ne tremble pas. */
+  const wide = blurLoop(base, 34);
+
+  const at = (points: Pt[], u: number): Pt => {
+    const x = index(u);
+    const i = Math.floor(x);
+    const a = points[i];
+    const b = points[(i + 1) % N];
+    return [mix(a[0], b[0], x - i), mix(a[1], b[1], x - i)];
+  };
+  const dir = (points: Pt[], u: number, h = 3): Pt => {
+    const a = at(points, u - h);
+    const b = at(points, u + h);
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+  };
+  /** Distance de télémétrie (m) → position sur le tour. */
+  const uOf = (distance: number) => ((distance - TELEMETRY_LINE_OFFSET_M) / TRACK_LENGTH_M) * N;
+  /** Position sur le tour → point du SVG des cartes. */
+  const svg = (u: number): Pt => {
+    const p = at(path, u);
+    return [p[0] * 20 + 340, p[1] * 20 + 240];
+  };
+  const svgPath = (from: number, to: number) =>
+    Array.from({ length: 41 }, (_, i) => {
+      const [x, y] = svg(uOf(mix(from, to, i / 40)));
+      return `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
+    }).join('');
+
+  /** Courbure (positive à droite), par unité de la maquette. */
+  const turn = (i: number, h: number) => {
+    const a = dir(path, i - h);
+    const b = dir(path, i + h);
+    return Math.asin(clamp(a[0] * b[1] - a[1] * b[0], -1, 1)) / (2 * h * unit);
+  };
+  const curvature = path.map((_, i) => turn(i, 6));
+  const bend = path.map((_, i) => {
+    let sum = 0;
+    for (let j = -14; j <= 14; j++) sum += curvature[index(i + j)];
+    return sum / 29;
+  });
+
+  /** Altitude de la piste, interpolée entre les points relevés. */
+  const trackHeight = (u: number) => {
+    const n = heights.length;
+    const x = (index(u) / N) * n;
+    const i = Math.floor(x);
+    const t = x - i;
+    const [a, b, c, d] = [-1, 0, 1, 2].map((o) => heights[(i + o + n) % n]);
+    return (b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))) / 100;
+  };
+
+  // Terrain précalculé : altitudes (cm), puis distances à la piste (1/20 d'unité).
+  const cells = GRID.cols * GRID.rows;
+  const gridHeights = new Int16Array(terrain, 0, cells);
+  const gridDistances = new Uint8Array(terrain, cells * 2, cells);
+  const sample = (x: number, z: number, grid: ArrayLike<number>) => {
+    const gx = clamp((x - GRID.x) / GRID.step, 0, GRID.cols - 1.001);
+    const gz = clamp((z - GRID.z) / GRID.step, 0, GRID.rows - 1.001);
+    const i = Math.floor(gx);
+    const j = Math.floor(gz);
+    const k = j * GRID.cols + i;
+    return mix(
+      mix(grid[k], grid[k + 1], gx - i),
+      mix(grid[k + GRID.cols], grid[k + GRID.cols + 1], gx - i),
+      gz - j,
+    );
+  };
+  const groundHeight = (x: number, z: number) => sample(x, z, gridHeights) / 100;
+  const groundDistance = (x: number, z: number) => sample(x, z, gridDistances) / 20;
+
+  const bends = findBends(bend.map((b) => b / M), step);
+  return {
+    unit,
+    step,
+    path,
+    wide,
+    at,
+    dir,
+    uOf,
+    svg,
+    svgPath,
+    turn,
+    index,
+    /** Courbure lissée à la position `u`. */
+    bendAt: (u: number) => bend[index(Math.round(u))],
+    trackHeight,
+    groundHeight,
+    groundDistance,
+    grid: { ...GRID, heights: gridHeights, distances: gridDistances },
+    bends,
+    kerbs: findKerbs(bends, step),
+  };
+}
+
+export type Track = ReturnType<typeof buildTrack>;
+
+/** Virages : portions de plus de 18 m où le rayon passe sous 240 m. */
+function findBends(curvature: number[], step: number): Bend[] {
+  const bends: Bend[] = [];
+  let current: Bend | null = null;
+  for (let i = 0; i <= N; i++) {
+    const k = curvature[i % N];
+    const side = Math.abs(k) > 1 / 240 ? Math.sign(k) : 0;
+    if (current && (side !== current.side || i === N)) {
+      current.end = i;
+      if ((current.end - current.start) * step > 18) bends.push(current);
+      current = null;
+    }
+    if (side && !current) current = { start: i, end: i, side, peak: 0, apex: i };
+    if (current && Math.abs(k) > current.peak) {
+      current.peak = Math.abs(k);
+      current.apex = i;
+    }
+  }
+  return bends;
+}
+
+/** Vibreurs : une marque par pas de bord de piste, réunies en bandes continues. */
+function findKerbs(bends: Bend[], step: number): Kerb[] {
+  const kerbs: Kerb[] = [];
+  for (const side of [-1, 1]) {
+    // 0 : rien, 1 : extérieur, 2 : corde.
+    const marks = new Uint8Array(N);
+    const mark = (from: number, to: number, value: number) => {
+      for (let i = Math.round(from); i <= to; i++) marks[index(i)] = Math.max(marks[index(i)], value);
+    };
+    for (const b of bends) {
+      const length = (b.end - b.start) * step;
+      if (b.side === side) {
+        mark(b.start + (b.apex - b.start) * 0.35, b.apex + (b.end - b.apex) * 0.75, 2);
+      } else {
+        mark(b.end - 20 / step, b.end + Math.min(26 + length * 0.12, 46) / step, 1);
+        if (b.peak > 1 / 150) mark(b.start - 24 / step, b.start + 8 / step, 1);
+      }
+    }
+    // Deux marques séparées de moins de 10 m forment un seul vibreur ; les bouts de moins de 14 m sautent.
+    const first = marks.indexOf(0);
+    let start = -1;
+    let gap = 0;
+    let best = 0;
+    for (let i = 1; i <= N; i++) {
+      const value = i < N ? marks[index(first + i)] : 0;
+      if (value) {
+        if (start < 0) {
+          start = i;
+          best = value;
+        }
+        best = Math.max(best, value);
+        gap = 0;
+      } else if (start >= 0 && (++gap > 10 / step || i === N)) {
+        const end = i - gap;
+        if ((end - start) * step > 14) {
+          kerbs.push({ start: first + start, end: first + end, side, kind: best === 2 ? 'inside' : 'outside' });
+        }
+        start = -1;
+        gap = 0;
+      }
+    }
+  }
+  return kerbs;
+}

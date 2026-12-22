@@ -1,39 +1,32 @@
 .intro {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 20px;
 }
 
-.titles {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.role {
-  font-size: 18px;
-  font-weight: 500;
-  color: var(--red);
-}
-
-.touchOnly {
-  display: none;
-}
-
-@media not all and (hover: hover) and (pointer: fine) {
-  .hoverOnly {
-    display: none;
-  }
-  .touchOnly {
-    display: inline;
+@media (min-width: 821px) {
+  .intro h1 span {
+    display: block;
   }
 }
 
-@media (max-width: 719px) {
+@media (min-width: 821px) and (max-height: 820px), (min-width: 821px) and (max-width: 1100px) {
   .intro {
-    gap: 14px;
+    gap: 12px;
   }
-  .role {
+
+  .lead {
+    font-size: 17px;
+  }
+}
+
+@media (max-width: 820px) {
+  .intro {
+    gap: 8px;
+  }
+
+  .lead {
     font-size: 16px;
+    line-height: 1.4;
   }
 }

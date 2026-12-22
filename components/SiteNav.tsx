@@ -1,44 +1,43 @@
-import Link from 'next/link';
 import { getProjects } from '@/lib/projects';
 import { EMAIL, GITHUB_URL, SITE_NAME } from '@/lib/site';
+import { Logo } from './Logo';
 import { MobileNav } from './MobileNav';
 import styles from './SiteNav.module.css';
-import { TrackGlyph } from './TrackGlyph';
 
-export type NavSection = 'accueil' | 'projets' | 'contact' | null;
-
-export function SiteNav({ current = null }: { current?: NavSection }) {
+/** home : la scène occupe tout l'écran, l'en-tête est fixe et les liens font voler la caméra. */
+export function SiteNav({ home = false }: { home?: boolean }) {
+  const base = home ? '' : '/';
   const projects = getProjects().map((p) => ({
     id: p.corner.id,
     turn: p.corner.turn,
     marker: p.corner.marker,
     title: p.title,
-    href: p.href,
+    href: `${base}#${p.slug}`,
   }));
 
   return (
-    <header className={styles.header} style={{ viewTransitionName: 'site-header' }}>
+    <header className={home ? `${styles.header} ${styles.home}` : styles.header}>
       <a href="#contenu" className="skip-link">
         Aller au contenu
       </a>
       <div className={`container ${styles.inner}`}>
-        <Link href="/" className={styles.brand} aria-current={current === 'accueil' ? 'page' : undefined}>
-          <TrackGlyph />
+        <a href={`${base}#accueil`} className={styles.brand} aria-current={home ? 'page' : undefined}>
+          <Logo />
           <span>{SITE_NAME}</span>
-        </Link>
+        </a>
         <nav aria-label="Navigation principale" className={styles.links}>
-          <Link href="/projets" aria-current={current === 'projets' ? 'page' : undefined}>
+          <a href={projects[0]?.href ?? `${base}#accueil`}>
             Projets
-          </Link>
-          <Link href="/contact" aria-current={current === 'contact' ? 'page' : undefined}>
+          </a>
+          <a href={`${base}#contact`}>
             Contact
-          </Link>
+          </a>
           <a href={GITHUB_URL} target="_blank" rel="noopener">
             GitHub <span aria-hidden="true">↗</span>
             <span className="visually-hidden"> (nouvel onglet)</span>
           </a>
         </nav>
-        <MobileNav current={current} projects={projects} email={EMAIL} github={GITHUB_URL} />
+        <MobileNav base={base} projects={projects} email={EMAIL} github={GITHUB_URL} />
       </div>
     </header>
   );

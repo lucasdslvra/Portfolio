@@ -1,10 +1,20 @@
 .header {
   position: relative;
-  /* Au-dessus du contenu : view-transition-name fait de l'en-tête un contexte
-     d'empilement, le menu mobile (position: fixed) y est donc enfermé. */
+  /* Au-dessus du contenu : le menu mobile (position: fixed) est enfermé dans ce contexte d'empilement. */
   z-index: 20;
   background: var(--bg);
   border-bottom: 1px solid var(--rule);
+}
+
+/* Accueil : fixe et aligné sur la scène, plus large que le reste du site. */
+.home {
+  position: fixed;
+  inset: 0 0 auto;
+  background: rgba(255, 255, 255, 0.98);
+}
+
+.home .inner {
+  max-width: calc(1360px + 2 * var(--gutter));
 }
 
 .inner {
@@ -23,7 +33,7 @@
   gap: 12px;
   min-height: 44px;
   font-size: 19px;
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
 }
 
@@ -37,13 +47,10 @@
 
 .links a {
   display: inline-flex;
+  gap: 4px;
   align-items: center;
   min-height: 44px;
   text-decoration: none;
-}
-
-.links a[aria-current='page'] {
-  color: var(--red);
 }
 
 @media (max-width: 719px) {
@@ -57,8 +64,8 @@
     font-size: 17px;
   }
   .brand svg {
-    width: 28px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
   }
   .links {
     display: none;

@@ -1,53 +1,55 @@
-import { FinishBanner } from '@/components/FinishBanner';
-import { HomeCircuit } from '@/components/HomeCircuit';
-import { ProjectCard } from '@/components/ProjectCard';
+import { HomeStage } from '@/components/home/HomeStage';
+import { SceneCredits } from '@/components/home/SceneCredits';
+import { ProjectReader } from '@/components/reader/ProjectReader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteNav } from '@/components/SiteNav';
-import { numberToWords } from '@/lib/format';
-import { getProjects } from '@/lib/projects';
-import { personJsonLd } from '@/lib/site';
+import { versioned } from '@/lib/assets';
+import { HOT_LAP } from '@/lib/lap';
+import { getProjectDetails, getProjects } from '@/lib/projects';
+import { getSceneData } from '@/lib/scene/content';
+import { personJsonLd, projectsJsonLd } from '@/lib/site';
 import styles from './page.module.css';
 
 export default function HomePage() {
   const projects = getProjects();
-  const n = projects.length;
-  const words = numberToWords(n);
-  const corners = n > 1 ? `${words} virages` : `${words} virage`;
-  const items = n > 1 ? `${words} projets` : `${words} projet`;
+  const lap = {
+    ...HOT_LAP,
+    clip: versioned(HOT_LAP.clip),
+    clipWebm: versioned(HOT_LAP.clipWebm),
+    poster: versioned(HOT_LAP.poster),
+  };
 
   const intro = (
     <div className={styles.intro}>
-      <div className={styles.titles}>
-        <h1 className="h1">Lucas Da Silveira</h1>
-        <p className={styles.role}>Étudiant en informatique</p>
-      </div>
-      <p className="lead">
-        Moi c&apos;est Lucas, étudiant en informatique passionné de développement. Un tour de Magny-Cours,{' '}
-        <span className={styles.hoverOnly}>
-          {corners}, {items} : {n > 1 ? 'survolez-en un' : 'survolez-le'} pour monter à bord.
-        </span>
-        <span className={styles.touchOnly}>{corners} : mes projets.</span>
+      <h1 className="h1">
+        <span>Lucas</span> <span>Da Silveira</span>
+      </h1>
+      <p className={`lead ${styles.lead}`}>
+        Étudiant en informatique. Je développe des applis et des sites, et je roule sur Assetto Corsa. Sur ce tour de
+        Magny-Cours, chaque virage numéroté mène à un projet.
       </p>
     </div>
   );
 
   return (
     <>
-      <SiteNav current="accueil" />
-      <main id="contenu">
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(personJsonLd) }} />
-        <div className="container">
-          <HomeCircuit
-            projects={projects}
-            intro={intro}
-            cards={projects.map((project) => (
-              <ProjectCard key={project.slug} project={project} size="large" />
-            ))}
-          />
-        </div>
-        <FinishBanner />
-      </main>
-      <SiteFooter />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(personJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(projectsJsonLd(projects)) }} />
+      <HomeStage
+        projects={projects}
+        scene={getSceneData(projects)}
+        lap={lap}
+        intro={intro}
+        nav={<SiteNav home />}
+        footer={
+          <SiteFooter>
+            <SceneCredits />
+          </SiteFooter>
+        }
+        readers={getProjectDetails().map((project) => (
+          <ProjectReader key={project.slug} project={project} />
+        ))}
+      />
     </>
   );
 }

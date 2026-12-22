@@ -1,10 +1,8 @@
 import { SpeedInsights } from '@vercel/speed-insights/next';
 import type { Metadata } from 'next';
 import { Barlow_Condensed, Hanken_Grotesk } from 'next/font/google';
-import { Suspense, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Analytics } from '@/components/Analytics';
-import AnimatedFavicon from '@/components/AnimatedFavicon';
-import { PageTransitions } from '@/components/PageTransitions';
 import { START_LIGHTS_SCRIPT, StartLights } from '@/components/StartLights';
 import { SITE_NAME, SITE_URL } from '@/lib/site';
 import './globals.css';
@@ -90,11 +88,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <StartLights />
         {children}
-        <Suspense fallback={null}>
-          <PageTransitions />
-        </Suspense>
         <SpeedInsights />
-        <AnimatedFavicon />
       </body>
     </html>
   );

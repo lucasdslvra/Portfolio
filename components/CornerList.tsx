@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import type { FocusEvent } from 'react';
 import { turnLabel } from '@/lib/circuit';
 import { formatShortDate } from '@/lib/format';
@@ -12,15 +11,13 @@ import styles from './CornerList.module.css';
 type Props = {
   projects: ProjectSummary[];
   selectedId: string;
-  /** Survol ou focus d'une ligne : sélectionne le virage (et ouvre la vue embarquée si disponible). */
+  /** Survol ou focus d'une ligne : sélectionne le virage et lève son écran dans la scène. */
   onPick: (id: string) => void;
-  /** Première entrée dans la liste : préchargement des vidéos. */
-  onEnter: () => void;
   /** Sortie de la liste (souris ou focus) : retour à la carte. */
   onLeave: () => void;
 };
 
-export function CornerList({ projects, selectedId, onPick, onEnter, onLeave }: Props) {
+export function CornerList({ projects, selectedId, onPick, onLeave }: Props) {
   const onBlur = (event: FocusEvent<HTMLOListElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onLeave();
   };
@@ -29,17 +26,15 @@ export function CornerList({ projects, selectedId, onPick, onEnter, onLeave }: P
     <ol
       className={styles.list}
       aria-label="Les virages du tour"
-      onPointerEnter={onEnter}
       onMouseLeave={onLeave}
-      onFocus={onEnter}
       onBlur={onBlur}
     >
       {projects.map((project) => {
         const selected = project.corner.id === selectedId;
         return (
           <li key={project.slug}>
-            <Link
-              href={project.href}
+            <a
+              href={`#${project.slug}`}
               className={styles.row}
               data-selected={selected}
               onMouseEnter={() => onPick(project.corner.id)}
@@ -49,21 +44,22 @@ export function CornerList({ projects, selectedId, onPick, onEnter, onLeave }: P
               <span className={styles.text}>
                 <span className={styles.name}>{project.title}</span>
                 <span className={styles.corner}>
-                  {turnLabel(project.corner.turn)} · {project.corner.name}
+                  <span className="visually-hidden">{turnLabel(project.corner.turn)}, </span>
+                  {project.corner.name}
                 </span>
               </span>
               <time className={styles.date} dateTime={project.date.slice(0, 10)}>
                 {formatShortDate(project.date)}
               </time>
-            </Link>
+            </a>
           </li>
         );
       })}
       <li>
-        <Link href="/contact" className={`${styles.row} ${styles.finish}`}>
+        <a href="#contact" className={`${styles.row} ${styles.finish}`} onMouseEnter={onLeave} onFocus={onLeave}>
           <CheckeredFlag />
           <span className={styles.name}>Arrivée : me contacter</span>
-        </Link>
+        </a>
       </li>
     </ol>
   );

@@ -71,28 +71,28 @@ export function sectorPath(fromM: number, toM: number): string {
 // turn = numérotation officielle du circuit (guide WorldSBK), affichée sur le site.
 // distance = secteur couvert par le clip embarqué (mètres depuis la ligne, export de télémétrie du tour) ;
 //   le segment dessiné sur les cartes en est déduit, pour coller à la vidéo.
-// zoomOrigin = centre du zoom ×3,4 ; marker = position de la pastille (calculée pour ne pas toucher la piste).
+// marker = position de la pastille (calculée pour ne pas toucher la piste).
 const CORNER_DATA = [
   { id: 'grande-courbe', name: 'Grande Courbe', turn: '1-2', direction: 'gauche',
-    distance: [2.71, 569.17], zoomOrigin: [423, 145], marker: [407, 117] },
+    distance: [2.71, 569.17], marker: [407, 117] },
   { id: 'estoril', name: 'Estoril', turn: '3', direction: 'droite',
-    distance: [570.1, 886.62], zoomOrigin: [593, 54], marker: [622, 36] },
+    distance: [570.1, 886.62], marker: [622, 36] },
   { id: 'golf', name: 'Golf', turn: '4', direction: 'droite',
-    distance: [887.42, 1424.71], zoomOrigin: [577, 208], marker: [602, 225] },
+    distance: [887.42, 1424.71], marker: [602, 225] },
   { id: 'adelaide', name: 'Adélaïde', turn: '5', direction: 'droite',
-    distance: [1425.5, 1930.06], zoomOrigin: [141, 435], marker: [108, 456] },
+    distance: [1425.5, 1930.06], marker: [108, 456] },
   { id: 'nurburgring', name: 'Nürburgring', turn: '7-8', direction: 'chicane',
-    distance: [1931.42, 2427.78], zoomOrigin: [430, 246], marker: [427, 276] },
+    distance: [1931.42, 2427.78], marker: [427, 276] },
   { id: '180', name: '180°', turn: '9', direction: 'gauche',
-    distance: [2428.73, 2722.17], zoomOrigin: [541, 123], marker: [544, 93] },
+    distance: [2428.73, 2722.17], marker: [544, 93] },
   { id: 'imola', name: 'Imola', turn: '12-13', direction: 'chicane',
-    distance: [2723.04, 3407.54], zoomOrigin: [190, 328], marker: [187, 296] },
+    distance: [2723.04, 3407.54], marker: [187, 296] },
   { id: 'chateau-deau', name: "Château d'Eau", turn: '14', direction: 'droite',
-    distance: [3408.32, 3638.32], zoomOrigin: [60, 410], marker: [30, 430] },
+    distance: [3408.32, 3638.32], marker: [30, 430] },
   { id: 'lycee', name: 'Lycée', turn: '15', direction: 'droite',
-    distance: [3639.44, 4262.78], zoomOrigin: [64, 46], marker: [32, 40] },
+    distance: [3639.44, 4262.78], marker: [32, 40] },
   { id: 'complexe-lycee', name: 'Complexe du Lycée', turn: '16-17', direction: 'chicane',
-    distance: [4263.39, 4389.39], zoomOrigin: [130, 54], marker: [159, 40] },
+    distance: [4263.39, 4389.39], marker: [159, 40] },
 ] as const;
 
 export const CORNERS = CORNER_DATA.map((c) => ({ ...c, segment: sectorPath(c.distance[0], c.distance[1]) }));
@@ -102,9 +102,6 @@ export type Corner = (typeof CORNERS)[number];
 
 // Ligne d'arrivée : damier 2 × 4 cases à translate(277 111) rotate(17)
 export const START_LINE = { x: 277, y: 111, rotate: 17 };
-// Contact : la ligne droite des stands, du Lycée à l'arrivée
-export const FINISH_STRAIGHT = 'M89 147 L61 50 L62 45 L67 42 L89 40 L122 44 L130 48 L130 54 L129 60 L131 65 L149 71 L277 111';
-export const TRACK_LABEL = 'Circuit de Nevers Magny-Cours · 4,4 km';
 
 // 404 : le bac à graviers d'Adélaïde, à l'extérieur de l'épingle.
 export const GRAVEL_TRAP = { x: 112, y: 454 };
