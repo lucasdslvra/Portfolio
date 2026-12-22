@@ -9,10 +9,6 @@
   min-width: 0;
 }
 
-.large .media {
-  flex: 6 1 420px;
-}
-
 .coverLink {
   display: block;
   color: var(--ink);
@@ -32,11 +28,6 @@
   gap: 14px;
 }
 
-.large .body {
-  flex: 5 1 340px;
-  gap: 16px;
-}
-
 .surtitle {
   display: flex;
   align-items: center;
@@ -51,10 +42,6 @@
   line-height: 1.05;
   font-weight: 600;
   letter-spacing: -0.02em;
-}
-
-.large .title {
-  font-size: 40px;
 }
 
 .title a {
@@ -91,8 +78,7 @@
     flex-wrap: nowrap;
     gap: 12px;
   }
-  .media,
-  .large .media {
+  .media {
     flex: none;
     width: 100%;
   }
@@ -103,8 +89,7 @@
     order: -1;
     font-size: 13px;
   }
-  .title,
-  .large .title {
+  .title {
     font-size: 28px;
   }
   .description {

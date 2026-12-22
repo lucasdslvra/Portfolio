@@ -16,13 +16,16 @@ export function SiteNav({ current = null }: { current?: NavSection }) {
     href: p.href,
   }));
 
+  // Sur l'accueil, la scène occupe tout l'écran : l'en-tête est fixe et les liens de la page y restent.
+  const home = current === 'accueil';
+
   return (
-    <header className={styles.header} style={{ viewTransitionName: 'site-header' }}>
+    <header className={home ? `${styles.header} ${styles.home}` : styles.header} style={{ viewTransitionName: 'site-header' }}>
       <a href="#contenu" className="skip-link">
         Aller au contenu
       </a>
       <div className={`container ${styles.inner}`}>
-        <Link href="/" className={styles.brand} aria-current={current === 'accueil' ? 'page' : undefined}>
+        <Link href={home ? '#accueil' : '/'} className={styles.brand} aria-current={home ? 'page' : undefined}>
           <TrackGlyph />
           <span>{SITE_NAME}</span>
         </Link>
@@ -30,7 +33,7 @@ export function SiteNav({ current = null }: { current?: NavSection }) {
           <Link href="/projets" aria-current={current === 'projets' ? 'page' : undefined}>
             Projets
           </Link>
-          <Link href="/contact" aria-current={current === 'contact' ? 'page' : undefined}>
+          <Link href={home ? '#contact' : '/contact'} aria-current={current === 'contact' ? 'page' : undefined}>
             Contact
           </Link>
           <a href={GITHUB_URL} target="_blank" rel="noopener">

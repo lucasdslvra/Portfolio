@@ -11,13 +11,13 @@ import styles from './ProjectCard.module.css';
 import { primaryExternal } from './ProjectLinks';
 import { titleTransition } from './transitions';
 
-type Props = { project: ProjectSummary; headingLevel?: 2 | 3; size?: 'large' | 'medium' };
+type Props = { project: ProjectSummary; headingLevel?: 2 | 3 };
 
-export function ProjectCard({ project, headingLevel = 2, size = 'medium' }: Props) {
+export function ProjectCard({ project, headingLevel = 2 }: Props) {
   const Heading = headingLevel === 2 ? 'h2' : 'h3';
   const external = primaryExternal(project);
   return (
-    <article className={`${styles.card} ${styles[size]}`}>
+    <article className={styles.card}>
       <div className={styles.media}>
         <Link href={project.href} tabIndex={-1} aria-hidden="true" className={styles.coverLink}>
           <CornerCover corner={project.corner} />

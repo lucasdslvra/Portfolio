@@ -96,7 +96,7 @@ export default function ProjectPage({ params }: Props) {
           </article>
         </div>
       </main>
-      <SiteFooter variant="email" />
+      <SiteFooter />
     </>
   );
 }

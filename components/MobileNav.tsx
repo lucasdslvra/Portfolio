@@ -38,8 +38,11 @@ export function MobileNav({ current, projects, email, github }: Props) {
   // Lien suivi : le changement de page ferme le menu (pendant la transition de page,
   // qui part d'une capture avec le menu ouvert). Lien vers la page en cours : fermeture animée.
   const onNavigate = (href: string) => () => {
-    if (href === pathname) close(false);
+    if (href === pathname || href.startsWith('#')) close(false);
   };
+  // Sur l'accueil, ces deux liens restent dans la page : la caméra y vole.
+  const homeHref = current === 'accueil' ? '#accueil' : '/';
+  const contactHref = current === 'accueil' ? '#contact' : '/contact';
 
   // Fermeture à chaque changement de page.
   useEffect(() => {
@@ -122,7 +125,7 @@ export function MobileNav({ current, projects, email, github }: Props) {
         }}
       >
         <div className={styles.bar}>
-          <Link href="/" className={styles.brand} onClick={onNavigate('/')}>
+          <Link href={homeHref} className={styles.brand} onClick={onNavigate(homeHref)}>
             <TrackGlyph width={28} height={20} stroke={44} />
             <span>Lucas Da Silveira</span>
           </Link>
@@ -132,14 +135,14 @@ export function MobileNav({ current, projects, email, github }: Props) {
         </div>
 
         <nav aria-label="Menu principal" className={styles.links}>
-          <Link href="/" aria-current={aria('accueil')} onClick={onNavigate('/')}>
+          <Link href={homeHref} aria-current={aria('accueil')} onClick={onNavigate(homeHref)}>
             Accueil
           </Link>
           <Link href="/projets" aria-current={aria('projets')} onClick={onNavigate('/projets')}>
             Projets
             <span className={styles.meta}>{plural(projects.length, 'virage')}</span>
           </Link>
-          <Link href="/contact" aria-current={aria('contact')} onClick={onNavigate('/contact')}>
+          <Link href={contactHref} aria-current={aria('contact')} onClick={onNavigate(contactHref)}>
             Contact
           </Link>
           <a href={github} target="_blank" rel="noopener">

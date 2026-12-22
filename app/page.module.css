@@ -1,7 +1,7 @@
 .intro {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 22px;
 }
 
 .titles {
@@ -14,6 +14,16 @@
   font-size: 18px;
   font-weight: 500;
   color: var(--red);
+}
+
+@media (min-width: 821px) and (max-height: 820px), (min-width: 821px) and (max-width: 1100px) {
+  .intro {
+    gap: 14px;
+  }
+
+  .lead {
+    font-size: 17px;
+  }
 }
 
 .touchOnly {
@@ -29,11 +39,15 @@
   }
 }
 
-@media (max-width: 719px) {
+@media (max-width: 820px) {
   .intro {
-    gap: 14px;
+    gap: 10px;
   }
   .role {
     font-size: 16px;
+  }
+  .lead {
+    font-size: 16px;
+    line-height: 1.4;
   }
 }

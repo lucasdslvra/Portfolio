@@ -68,7 +68,7 @@ export default function ProjectsPage({ searchParams }: Props) {
           {visible.length === 0 && <EmptyState />}
         </section>
 
-        <FinishBanner variant="projects" />
+        <FinishBanner />
       </main>
       <SiteFooter />
     </>

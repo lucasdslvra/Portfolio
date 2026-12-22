@@ -7,6 +7,17 @@
   border-bottom: 1px solid var(--rule);
 }
 
+/* Accueil : fixe et aligné sur la scène, plus large que le reste du site. */
+.home {
+  position: fixed;
+  inset: 0 0 auto;
+  background: rgba(255, 255, 255, 0.98);
+}
+
+.home .inner {
+  max-width: calc(1360px + 2 * var(--gutter));
+}
+
 .inner {
   display: flex;
   flex-wrap: wrap;

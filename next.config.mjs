@@ -12,12 +12,10 @@ const nextConfig = {
 		];
 	},
 	async headers() {
-		return [
-			{
-				source: "/clips/:path*",
-				headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
-			},
-		];
+		return ["/clips/:path*", "/3d/:path*"].map((source) => ({
+			source,
+			headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+		}));
 	},
 };
 

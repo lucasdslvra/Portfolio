@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { allProjects, type Project } from 'contentlayer/generated';
+import { versioned } from './assets';
 import { CORNERS, MARKER_MIN_DISTANCE, conventionalClip, cornerIndex, freeCorners, getCorner, type Corner } from './circuit';
 import type { Adjacent, Category, ProjectDetail, ProjectSummary, TocEntry } from './types';
 
@@ -23,23 +21,6 @@ function isTocEntry(value: unknown): value is TocEntry {
 
 function parseToc(value: unknown): TocEntry[] {
   return Array.isArray(value) ? value.filter(isTocEntry) : [];
-}
-
-/**
- * Ajoute une empreinte du contenu (`?v=…`) aux fichiers de public/ : /clips/* est mis en cache un an
- * (immutable), l'URL change donc dès que le fichier change (clip réencodé, télémétrie régénérée).
- */
-function versioned(url: string): string;
-function versioned(url: string | undefined): string | undefined;
-function versioned(url: string | undefined): string | undefined {
-  if (!url || !url.startsWith('/')) return url;
-  const file = join(process.cwd(), 'public', url);
-  if (!existsSync(file)) {
-    console.warn(`[projets] Fichier introuvable dans public/ : ${url}`);
-    return url;
-  }
-  const hash = createHash('sha1').update(readFileSync(file)).digest('hex').slice(0, 10);
-  return `${url}?v=${hash}`;
 }
 
 function toDetail(doc: Project, corner: Corner, position: number): ProjectDetail {
@@ -65,6 +46,7 @@ function toDetail(doc: Project, corner: Corner, position: number): ProjectDetail
     status: doc.status,
     links: { demo: doc.links?.demo, code: doc.links?.code },
     cover: doc.cover,
+    shots: doc.shots ?? [doc.cover],
     onboard,
     clipHint: onboard?.clip ?? conventionalClip(corner),
     position,
@@ -74,7 +56,6 @@ function toDetail(doc: Project, corner: Corner, position: number): ProjectDetail
       turn: corner.turn,
       direction: corner.direction,
       segment: corner.segment,
-      zoomOrigin: corner.zoomOrigin,
       marker: corner.marker,
     },
     toc: parseToc(doc.toc),

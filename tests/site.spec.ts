@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const cornerList = 'ol[aria-label="Les virages du tour"]';
 
@@ -8,6 +8,12 @@ test.beforeEach(async ({ page }, testInfo) => {
   if (testInfo.titlePath.includes('Feux de départ')) return;
   await page.addInitScript(() => sessionStorage.setItem('ld-intro', 'off'));
 });
+
+/** Ouvre l'accueil et attend la scène 3D. */
+async function openHome(page: Page) {
+  await page.goto('/');
+  await expect(page.locator('[data-state="ready"]')).toHaveCount(1, { timeout: 20_000 });
+}
 
 test.describe('Feux de départ', () => {
   test("se jouent à chaque chargement, pas en navigation interne", async ({ page }) => {
@@ -26,15 +32,10 @@ test.describe('Feux de départ', () => {
     await expect(root).toHaveAttribute('data-intro', '');
   });
 
-  test("attendent que les vidéos de l'accueil puissent démarrer", async ({ page }) => {
+  test("attendent que la scène 3D de l'accueil soit prête", async ({ page }) => {
     await page.goto('/');
     await page.waitForFunction(() => document.documentElement.getAttribute('data-intro') === 'go');
-    const states = await page.locator('video').evaluateAll((videos) =>
-      videos.map((v) => (v as HTMLVideoElement).readyState),
-    );
-    expect(states.length).toBeGreaterThan(0);
-    // HAVE_FUTURE_DATA (3) : la vidéo démarre dès le premier survol, sans écran noir.
-    for (const state of states) expect(state).toBeGreaterThanOrEqual(3);
+    await expect(page.locator('[data-state]').first()).toHaveAttribute('data-state', 'ready', { timeout: 100 });
   });
 
   test('un clic passe l’intro', async ({ page }) => {
@@ -45,61 +46,90 @@ test.describe('Feux de départ', () => {
 });
 
 test.describe('Accueil', () => {
-  test('la liste des virages se parcourt au clavier et sélectionne le projet', async ({ page }) => {
-    await page.goto('/');
+  test('la liste des virages se parcourt au clavier et mène au projet', async ({ page }) => {
+    await openHome(page);
     const rows = page.locator(`${cornerList} a`);
     await expect(rows).toHaveCount(7);
 
     await rows.first().focus();
-    await expect(rows.first()).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(rows.nth(1)).toBeFocused();
     await expect(rows.nth(1)).toHaveAttribute('data-selected', 'true');
     await expect(rows.first()).toHaveAttribute('data-selected', 'false');
 
-    const card = page.locator('section[aria-label="Projet sélectionné"] article:visible');
-    await expect(card.getByRole('heading', { level: 2 })).toHaveText('Lactiscan');
-
-    // Entrée suit le lien : chaque ligne est un vrai lien vers l'article.
+    // Entrée : la caméra vole jusqu'au virage, dans la même page.
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/projets\/lactiscan$/);
+    await expect(page).toHaveURL(/\/#lactiscan$/);
+    await expect(page.locator('#lactiscan')).toBeFocused();
+    await expect(page.getByRole('heading', { level: 2, name: 'Lactiscan' })).toBeInViewport();
   });
 
-  test('le hot lap joue le tour complet puis revient à la carte', async ({ page }) => {
-    await page.goto('/');
-    const scene = page.locator('[class*="Onboard_scene"]');
-    await page.getByRole('button', { name: 'Lancer un hot lap' }).click();
-    await expect(scene).toHaveAttribute('data-open', 'true');
-    await expect(scene).toHaveAttribute('aria-label', /hot lap/);
-    await expect(scene.getByText('Hot lap', { exact: true })).toBeVisible();
+  test('Contact et le nom font voyager la caméra sans quitter la page', async ({ page }) => {
+    await openHome(page);
+    const header = page.locator('header');
+    await header.getByRole('link', { name: 'Contact' }).click();
+    await expect(page).toHaveURL(/\/#contact$/);
+    await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
+    await expect(page.locator('main')).not.toHaveAttribute('data-away', /.*/);
 
-    // La souris quitte la carte : le tour continue.
-    await page.mouse.move(5, 5);
-    await expect(scene).toHaveAttribute('data-open', 'true');
+    await header.getByRole('link', { name: 'Lucas Da Silveira' }).click();
+    await expect(page).toHaveURL(/\/#accueil$/);
+    await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
+  });
 
-    // Fin du tour : retour à la carte.
-    const video = page.locator('video:has(source[src*="/clips/tour"])');
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0);
-    await video.evaluate((v: HTMLVideoElement) => {
-      v.currentTime = v.duration - 0.5;
+  test('le hot lap joue le tour, change de caméra puis se ferme', async ({ page }) => {
+    await openHome(page);
+    const opener = page.getByRole('button', { name: 'Lancer un hot lap' }).first();
+    await opener.click();
+    const player = page.getByRole('dialog', { name: 'Replay du tour' });
+    await expect(player).toBeVisible();
+    await expect(player.locator('[data-lap="chrono"]')).not.toHaveText('0:00.000');
+
+    await player.getByRole('button', { name: 'À bord' }).click();
+    await expect(player).toHaveAttribute('data-view', 'board');
+
+    // La bande basse présente le projet du virage, ou le tour là où il n'y en a pas.
+    const title = player.locator('[data-lap="title"]');
+    await player.getByRole('slider').fill('75');
+    await expect(title).toHaveText('MrVeto');
+    await player.getByRole('slider').fill('45');
+    await expect(title).toHaveText('Hot lap');
+
+    await page.keyboard.press('Escape');
+    await expect(player).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test('« Monter à bord » démarre au virage du projet', async ({ page }) => {
+    await openHome(page);
+    await page.locator('#mrveto').getByRole('button', { name: 'Monter à bord' }).click();
+    const player = page.getByRole('dialog', { name: 'Replay du tour' });
+    await expect(player).toHaveAttribute('data-view', 'board');
+    await expect(player.getByText('MrVeto', { exact: true })).toBeVisible();
+    await expect(player.locator('[data-lap="chrono"]')).toHaveText(/^1:1\d\./);
+  });
+
+  test('la scène survit à un aller-retour vers un article', async ({ page }) => {
+    await openHome(page);
+    await page.getByRole('link', { name: 'Lire le projet DAStv' }).click();
+    await expect(page).toHaveURL(/\/projets\/dastv$/);
+    await page.goBack();
+    await expect(page.locator('[data-state="ready"] canvas')).toHaveCount(1);
+  });
+});
+
+test.describe('sans WebGL', () => {
+  test('l’accueil reste une page classique, avec tous les projets', async ({ page }) => {
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type.includes('webgl') ? null : Reflect.apply(original, this, [type, ...rest]);
+      } as typeof original;
     });
-    await expect(scene).toHaveAttribute('data-open', 'false', { timeout: 5000 });
-    await expect(page.getByRole('button', { name: 'Lancer un hot lap' })).toBeVisible();
-  });
-
-  test('le survol ouvre la vue embarquée du bon projet', async ({ page }) => {
     await page.goto('/');
-    const scene = page.locator('[class*="Onboard_scene"]');
-    await expect(scene).toHaveAttribute('data-open', 'false');
-
-    await page.locator(`${cornerList} a`).nth(4).hover();
-    await expect(scene).toHaveAttribute('data-open', 'true');
-    await expect(scene).toHaveAttribute('aria-label', /virage 14, Château d'Eau.*MrVeto/);
-    await expect(scene.getByText('MrVeto', { exact: true })).toBeVisible();
-
-    // Sortie de la liste : retour à la carte.
-    await page.mouse.move(5, 5);
-    await expect(scene).toHaveAttribute('data-open', 'false');
+    await expect(page.locator('[data-state="flat"]')).toHaveCount(1);
+    await expect(page.getByRole('link', { name: /^Lire le projet/ })).toHaveCount(6);
+    await expect(page.getByRole('button', { name: 'Lancer un hot lap' }).first()).toBeHidden();
   });
 });
 
@@ -139,9 +169,8 @@ test.describe('animations réduites', () => {
   test.use({ reducedMotion: 'reduce' });
 
   test('aucune vidéo ne se lance', async ({ page }) => {
-    await page.goto('/');
+    await openHome(page);
     await page.locator(`${cornerList} a`).first().hover();
-    await expect(page.locator('[class*="Onboard_scene"]')).toHaveAttribute('data-open', 'true');
     await page.waitForTimeout(500);
     const playing = await page.evaluate(() =>
       Array.from(document.querySelectorAll('video')).filter((v) => !v.paused).length,

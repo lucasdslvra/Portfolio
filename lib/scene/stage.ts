@@ -1,0 +1,742 @@
+import * as THREE from 'three';
+import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
+import { canPreloadMedia } from '../intro';
+import type { Telemetry } from '../telemetry';
+import { blendShots, frameShot, HALF_FOV, type Rect, type Shot } from './camera';
+import { buildCar } from './car';
+import { BRAKING, buildLap } from './lapData';
+import { createLapPlayer, type LapPlayer } from './lapPlayer';
+import { clamp, ease, hump, mix } from './math';
+import { addModelTrees, buildModel, freezeModel } from './model';
+import { createRace } from './race';
+import { buildStation } from './stations';
+import { buildTrack, M } from './track';
+import type { Decor, Quality, SceneData, SceneProject } from './types';
+
+/** Sous cette largeur, le texte passe sous la scène (même valeur que HomeStage.module.css). */
+const NARROW = 820;
+/** Au-delà de ce saut (en sections), la caméra s'envole au lieu de suivre la piste à toute allure. */
+const JUMP = 1.6;
+/** Durée d'une image au-dessus de laquelle la définition baisse d'un cran (ms). */
+const SLOW_FRAME = 27;
+
+type Attachment = {
+  root: HTMLElement;
+  /** Le pointeur est passé sur la pastille d'un projet. */
+  onPick: (index: number) => void;
+  /** Le contexte WebGL est perdu : la page continue sans la 3D. */
+  onLost: () => void;
+};
+
+export type StageHandle = {
+  /** Lève l'écran d'un projet depuis l'accueil (survol de la liste) ; −1 pour le ranger. */
+  peek: (index: number) => void;
+  /** Projet mis en avant sur la carte de l'accueil. */
+  select: (index: number) => void;
+  openLap: (project?: SceneProject) => void;
+  preloadLap: () => void;
+  detach: () => void;
+};
+
+/** Grand déplacement : la caméra décolle du plan quitté et se pose sur le plan visé. */
+type Trip = {
+  from: Shot;
+  car: { distance: number; scale: number };
+  raised: { screen: number; cards: number }[];
+  progress: number;
+  duration: number;
+  /** Le texte s'efface d'abord : la caméra attend. */
+  waiting: boolean;
+};
+
+type Moment = { section: number; travel: number; plan: number };
+
+const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+const whenIdle = () =>
+  new Promise<void>((resolve) => {
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 4000 });
+    else window.setTimeout(resolve, 200);
+  });
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} : ${response.status}`);
+  return response.json() as Promise<T>;
+}
+
+let shared: Promise<Stage> | null = null;
+
+/** La scène est construite une seule fois : revenir sur l'accueil la retrouve prête. */
+export function loadStage(data: SceneData): Promise<Stage> {
+  shared ??= createStage(data).catch((error) => {
+    shared = null;
+    throw error;
+  });
+  return shared;
+}
+
+type Stage = { attach: (attachment: Attachment) => StageHandle };
+
+/**
+ * Accueil en 3D : une maquette blanche de Magny-Cours, parcourue au défilement.
+ * Une étape par section : accueil, un virage par projet, le tour, l'arrivée. Dans une section,
+ * la caméra tient un plan ; à la fin de la section, elle suit la voiture jusqu'à l'étape suivante.
+ */
+async function createStage({ projects, assets, record }: SceneData): Promise<Stage> {
+  const lite = !window.matchMedia('(hover: hover) and (pointer: fine)').matches || window.innerWidth < 760;
+  const canvas = document.createElement('canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  // Au moins 1,5 sur ordinateur, même sur un écran standard : les écrans et les captures restent nets.
+  let pixelRatio = Math.min(lite ? window.devicePixelRatio : Math.max(window.devicePixelRatio, 1.5), 2);
+  renderer.setPixelRatio(pixelRatio);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  const quality: Quality = { lite, anisotropy: renderer.capabilities.getMaxAnisotropy() };
+
+  const [telemetry, decor, terrain] = await Promise.all([
+    fetchJson<Telemetry>(assets.telemetry),
+    fetchJson<Decor>(assets.decor),
+    fetchJson<string>(assets.terrain).then((data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer),
+    // L'habillage TV est dessiné dans un canvas : il lui faut la police.
+    Promise.race([loadTvFont(), wait(2500)]),
+  ]);
+
+  const lap = buildLap(telemetry);
+  const track = buildTrack(decor.track, terrain);
+  const model = buildModel(renderer, track, decor, lap.samples, quality);
+  const { scene, sun, fog } = model;
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+
+  /** Dernier état dessiné : rien n'est redessiné si rien n'a bougé. */
+  let drawnKey = '';
+  let shadowKey = '';
+  const invalidate = () => {
+    drawnKey = '';
+  };
+
+  const stations = projects.map((project) =>
+    buildStation(project, { track, model, lap, record, quality, onChange: invalidate }),
+  );
+  const sightLines = stations.flatMap(({ toWorld }): [THREE.Vector3, THREE.Vector3][] => [
+    [toWorld(-3, 0, 0), toWorld(-1.5, 0, 15)],
+    [toWorld(9, 0, 0), toWorld(3, 0, 15)],
+    [toWorld(2, 0, 0), toWorld(1, 0, 15)],
+    [toWorld(-3, 0, 0.2), toWorld(10, 0, 0)],
+  ]);
+  addModelTrees(model, track, decor, sightLines, lite);
+  freezeModel(model);
+
+  const car = buildCar(lite ? assets.carLite : assets.car, quality);
+  scene.add(car.group);
+  const race = createRace(renderer, track, decor, car, quality);
+
+  /* ——— Étapes ——— */
+  const count = stations.length;
+  const TOUR = count + 1;
+  const FINISH = count + 2;
+  /** Position de la voiture (m) à chaque étape. */
+  const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M - 6];
+
+  /* ——— État lié à la page affichée ——— */
+  let width = 0;
+  let height = 0;
+  let canvasHeight = 0;
+  let narrow = false;
+  /** Zone libre de la fenêtre pour chaque étape, texte déduit. */
+  let areas: Rect[] = [];
+  let calm = false;
+  let picked = 0;
+  let peeked = -1;
+  let peekLevel = 0;
+  let trip: Trip | null = null;
+  let lastShot: Shot | null = null;
+  let lastCar = { distance: 0, scale: 0.1 };
+  let pins: HTMLElement[] = [];
+  let pinLayer: HTMLElement | null = null;
+  let veil: HTMLElement | null = null;
+  /** Opacité du voile demandée par le texte de la section affichée. */
+  let textVeil = 0;
+  const projected = new THREE.Vector3();
+
+  /** Conduit la voiture sur la maquette ; `scale` : sa taille par rapport au circuit. */
+  const drive = (distance: number, scale: number) => {
+    const u = track.uOf(distance);
+    const p = track.at(track.path, u);
+    const t = track.dir(track.path, u, 5);
+    const bend = track.bendAt(u);
+    const offset = clamp(bend * 0.2, -0.1, 0.1);
+    if (car.group.parent !== scene) {
+      scene.add(car.group);
+      // Sur la maquette, l'ombre de la voiture est un simple dégradé : celle du décor n'est pas à recalculer.
+      car.castShadow(false);
+      car.blob.visible = true;
+    }
+    car.group.scale.setScalar(scale);
+    car.group.position.set(p[0] - t[1] * offset, model.heightAt(u) + 0.032, p[1] + t[0] * offset);
+    car.group.rotation.set(0, -Math.atan2(t[1], t[0]), model.slopeAt(u));
+    car.roll(distance / (scale * M), clamp(-bend * 0.3, -0.35, 0.35));
+  };
+
+  /** Plan de caméra d'une étape ; `q` : avancement dans l'étape, `time` : dérive lente de l'accueil. */
+  const planShot = (section: number, q: number, time = 0): Shot => {
+    const viewport = { width, height };
+    const area = areas[section];
+    if (section === 0) {
+      return frameShot(viewport, {
+        target: new THREE.Vector3(-0.2, 0.9, 0.2),
+        azimuth: narrow ? 0 : Math.sin(time * 0.12) * 0.05,
+        elevation: narrow ? 1.06 : 0.8,
+        width: 32.5,
+        height: narrow ? 23 : 21.5,
+        area,
+        fog: 9,
+        shadow: 24,
+      });
+    }
+    if (section <= count) {
+      const station = stations[section - 1];
+      const facing = station.group.rotation.y;
+      const wide = station.hasCards;
+      const screen = frameShot(viewport, {
+        target: station.toWorld(0, 1.45, 1.5),
+        azimuth: facing + mix(0.24, 0.06, q),
+        elevation: 0.3,
+        width: 5.9 - q * 0.4,
+        height: 4.9,
+        area,
+      });
+      const cards = frameShot(viewport, {
+        target: wide ? station.toWorld(6.6, 2.05, 0) : station.toWorld(5.5, 1.75, 0.8),
+        azimuth: facing + mix(-0.12, -0.26, q),
+        elevation: 0.13,
+        width: wide ? 7.6 : 5.4,
+        height: 4.3,
+        area,
+      });
+      return blendShots(screen, cards, ease((q - 0.42) / 0.3));
+    }
+    if (section === TOUR) {
+      return frameShot(viewport, {
+        target: new THREE.Vector3(0, 1.3, 0.6),
+        azimuth: -0.5 + q * 0.55,
+        elevation: 0.56,
+        width: 33,
+        height: 19,
+        area,
+        fog: 9,
+        shadow: 24,
+      });
+    }
+    const p = track.at(track.path, 0);
+    const t = track.dir(track.path, 0, 12);
+    return frameShot(viewport, {
+      target: new THREE.Vector3(p[0] + t[0] * 0.3, (narrow ? 0.5 : 0.35) + model.heightAt(0), p[1] + t[1] * 0.3),
+      azimuth: Math.atan2(t[0], t[1]) + 0.12 - q * 0.1,
+      elevation: 0.27,
+      width: narrow ? 2.4 : 3,
+      height: 2,
+      area,
+      fog: 2.6,
+      shadow: 5,
+    });
+  };
+
+  /** Plan en poursuite derrière la voiture, entre deux virages. */
+  const chaseShot = (distance: number, back: number, up: number): Shot => {
+    const u = track.uOf(distance);
+    const t = track.dir(track.wide, u, 34);
+    const { x, y, z } = car.group.position;
+    const ahead = 1.3;
+    return {
+      position: new THREE.Vector3(x - t[0] * back, y + up, z - t[1] * back),
+      target: new THREE.Vector3(x + t[0] * ahead, model.heightAt(u + ahead / track.unit) + 0.12, z + t[1] * ahead),
+      shiftX: 0,
+      shiftY: narrow ? -0.18 : -0.05,
+      fog: 22,
+      shadow: 8,
+    };
+  };
+
+  const aim = (shot: Shot) => {
+    const { position, target } = shot;
+    camera.position.copy(position);
+    camera.position.y = Math.max(position.y, model.ground(position.x, position.z) + 0.55);
+    camera.lookAt(target);
+    camera.setViewOffset(width, height, -shot.shiftX * width, -shot.shiftY * height, width, height);
+    camera.updateMatrixWorld();
+    fog.near = shot.fog;
+    fog.far = shot.fog * 2.4;
+    sun.position.set(target.x - 9, target.y + 20, target.z + 7);
+    sun.target.position.copy(target);
+    sun.target.updateMatrixWorld();
+    const shadow = sun.shadow.camera;
+    if (Math.abs(shadow.right - shot.shadow) > 0.01) {
+      shadow.left = shadow.bottom = -shot.shadow;
+      shadow.right = shadow.top = shot.shadow;
+      shadow.near = 1;
+      shadow.far = 70;
+      shadow.updateProjectionMatrix();
+    }
+    // Les ombres ne sont recalculées que si la zone éclairée ou les écrans ont bougé.
+    const key = [target.x, target.y, target.z, shot.shadow, ...stations.map((s) => s.raised.screen + s.raised.cards)]
+      .map((v) => v.toFixed(3))
+      .join();
+    if (key !== shadowKey) {
+      shadowKey = key;
+      renderer.shadowMap.needsUpdate = true;
+    }
+  };
+
+  /** Voiture de l'accueil : elle tourne en continu, au rythme de la télémétrie. */
+  const cruise = (time: number) => lap.at((time + 97) % lap.duration);
+
+  /** Dessine un instant de la page. */
+  const draw = ({ section, travel, plan }: Moment, time: number, dt: number) => {
+    const eased = ease(travel);
+    const from = stops[section];
+    const to = stops[section + 1] ?? from;
+    const isStation = section >= 1 && section <= count;
+
+    /* Écran à l'antenne : celui du virage, celui survolé sur l'accueil, ou le prochain à l'approche. */
+    let live = -1;
+    if (isStation) live = section - 1;
+    else if (section === 0 && peekLevel > 0.02) live = peeked;
+    const next = travel > 0.5 && section < count ? section : live;
+    stations.forEach((station, i) => station.play(i === live || i === next, calm, dt, time * 1000));
+
+    /* Voiture : elle rejoue le virage à l'écran, puis prend la route avec le défilement. */
+    let distance = mix(from, to, eased);
+    let free: number | null = null;
+    if (section === 0) free = calm ? TRACK_LENGTH_M - 40 : cruise(time).distance;
+    else if (live >= 0) free = calm ? from : stations[live].frame().distance;
+    if (free !== null) {
+      let target = distance;
+      if (section === 0) {
+        target = mix(TELEMETRY_LINE_OFFSET_M - 6, to, eased);
+        if (free > TRACK_LENGTH_M / 2) free -= TRACK_LENGTH_M;
+      }
+      distance = mix(free, target, ease(travel / 0.16));
+      if (section === 0 && live >= 0 && peekLevel > 0.5) distance = stations[live].frame().distance;
+    }
+    if (travel > 0 && section < count) {
+      distance = mix(distance, stations[section].frame().distance, ease((travel - 0.9) / 0.1));
+    }
+    let scale = section ? 0.1 : mix(0.17, 0.1, ease(travel / 0.4));
+    let landed = 1;
+    if (trip) {
+      landed = ease(trip.progress);
+      distance = mix(trip.car.distance, distance, landed);
+      scale = mix(trip.car.scale, scale, landed);
+    }
+    lastCar = { distance, scale };
+    car.marker.visible = scale > 0.125 && peekLevel < 0.33;
+    car.marker.scale.setScalar(clamp((scale - 0.125) / 0.02) * (1 - clamp(peekLevel * 3)));
+    car.marker.rotation.y = time * 1.5;
+    drive(distance, scale);
+    const replay = section && live >= 0 ? stations[live].frame() : cruise(time);
+    car.brake(free !== null && travel === 0 && replay.brake > BRAKING);
+
+    /* Caméra. */
+    let shot = planShot(section, plan, time);
+    if (section === 0 && peekLevel > 0 && peeked >= 0) {
+      const station = stations[peeked];
+      const close = frameShot(
+        { width, height },
+        { target: station.toWorld(0, 1.45, 1.5), azimuth: station.group.rotation.y + 0.08, elevation: 0.3, width: 5.7, height: 4.8, area: areas[0] },
+      );
+      shot = blendShots(shot, close, ease(peekLevel));
+    }
+    if (travel > 0 && section < FINISH) {
+      const arrival = planShot(section + 1, 0, time);
+      if (section === count || section === TOUR) {
+        shot = blendShots(shot, arrival, eased);
+      } else {
+        const far = Math.abs(to - from) / TRACK_LENGTH_M;
+        const chase = chaseShot(distance, 2.6 + hump(travel) * far * 7, 1 + hump(travel) * (0.4 + far * 8));
+        shot = blendShots(blendShots(shot, chase, ease(travel / 0.42)), arrival, ease((travel - 0.6) / 0.4));
+      }
+    }
+    if (trip) {
+      const far = trip.from.target.distanceTo(shot.target);
+      shot = blendShots(trip.from, shot, clamp(landed, 0.0001, 0.9999));
+      shot.position.y += hump(landed) * (1.2 + far * 0.3);
+    }
+    lastShot = shot;
+
+    /* Écrans, captures et tribunes. */
+    for (const stand of model.stands) stand.down = 0;
+    stations.forEach((station, i) => {
+      const current = i === section - 1;
+      let present = 0;
+      if (current) present = 1 - ease((travel - 0.25) / 0.3);
+      else if (i === section && section < count) present = clamp((travel - 0.45) / 0.4);
+      const faded = current ? clamp((plan - 0.45) / 0.25) : 0;
+      let screen = Math.min(present, 1 - faded);
+      if (section === 0 && i === peeked) screen = Math.max(screen, clamp(peekLevel * 1.6));
+      let cards = current ? Math.min(clamp((plan - 0.3) / 0.35), 1 - ease((travel - 0.2) / 0.3)) : 0;
+      if (trip) {
+        const leaving = 1 - clamp(trip.progress * 2.4);
+        const arriving = clamp((trip.progress - 0.45) / 0.45);
+        screen = Math.max(screen * arriving, trip.raised[i].screen * leaving);
+        cards = Math.max(cards * arriving, trip.raised[i].cards * leaving);
+      }
+      station.raise(screen, cards);
+
+      station.stem.visible = section === 0 && travel < 0.4 && peekLevel < 0.4;
+      station.stem.scale.y = 1.5 * (1 - ease(travel / 0.3)) + 0.001;
+      station.stem.position.y = station.base + station.stem.scale.y / 2;
+      let highlighted: boolean;
+      if (section === 0) highlighted = i === (travel >= 0.5 ? 0 : peeked >= 0 ? peeked : picked);
+      else if (section < TOUR) highlighted = i === (travel > 0.6 ? section : section - 1);
+      else highlighted = section === TOUR && travel > 0.5;
+      station.sector.visible = highlighted;
+    });
+    model.applyStands();
+    if (section === TOUR) model.bars.grow(1 - ease(travel / 0.5));
+    else model.bars.grow(section === count ? clamp((travel - 0.45) / 0.55) : 0);
+    model.lamps.emissiveIntensity = section === FINISH || (section === TOUR && travel > 0.5) ? 1.6 : 0.05;
+
+    // L'écran levé depuis l'accueil passe derrière le texte : le voile le garde lisible.
+    if (veil) veil.style.opacity = String(Math.max(textVeil, section === 0 && !narrow ? ease(peekLevel * 1.5) : 0));
+
+    aim(shot);
+    placePins(section === 0 ? clamp(1 - travel * 4) * clamp(1 - peekLevel * 3) * (trip ? clamp((trip.progress - 0.8) / 0.2) : 1) : 0);
+    renderer.render(scene, camera);
+  };
+
+  const placePins = (opacity: number) => {
+    if (!pinLayer) return;
+    pinLayer.style.opacity = String(opacity);
+    pinLayer.style.visibility = opacity ? 'visible' : 'hidden';
+    if (!opacity) return;
+    pins.forEach((pin, i) => {
+      const { anchor, base } = stations[i];
+      projected.set(anchor[0], base + 1.6, anchor[1]).project(camera);
+      const x = (projected.x * 0.5 + 0.5) * width;
+      const y = (0.5 - projected.y * 0.5) * canvasHeight;
+      pin.style.transform = `translate(${x}px, ${y}px)`;
+    });
+  };
+
+  /* La voiture arrive après le reste. */
+  car.ready.then(invalidate).catch((error) => console.warn('[scène 3D] voiture non chargée', error));
+
+  // Contexte WebGL perdu : la scène sera reconstruite à la prochaine visite de l'accueil.
+  canvas.addEventListener('webglcontextlost', () => {
+    shared = null;
+  });
+
+  /** Branche la scène sur la page d'accueil affichée. */
+  const attach = ({ root, onPick, onLost }: Attachment): StageHandle => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const find = (selector: string) => {
+      const element = root.querySelector<HTMLElement>(selector);
+      if (!element) throw new Error(`[scène 3D] élément « ${selector} » introuvable`);
+      return element;
+    };
+    const host = find('[data-stage="canvas"]');
+    const main = find('main');
+    const map = find('[data-stage="map"]');
+    const sections = Array.from(root.querySelectorAll<HTMLElement>('[data-stage="section"]'));
+    const texts = sections.map((section) => section.firstElementChild as HTMLElement);
+    const curtain = find('[data-stage="veil"]');
+    veil = curtain;
+    pinLayer = find('[data-stage="pins"]');
+    pins = Array.from(pinLayer.children) as HTMLElement[];
+    calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    picked = 0;
+    peeked = -1;
+    peekLevel = 0;
+    trip = null;
+    host.append(canvas);
+
+    /* ——— Mise en page ——— */
+    /** Début, hauteur et part de chaque section avant le départ vers la suivante. */
+    let bounds: { top: number; height: number; hold: number }[] = [];
+    const layout = () => {
+      width = document.documentElement.clientWidth;
+      height = window.innerHeight;
+      narrow = width <= NARROW;
+      canvasHeight = host.clientHeight;
+      const current = renderer.getSize(new THREE.Vector2());
+      if (current.x !== width || current.y !== canvasHeight || renderer.getPixelRatio() !== pixelRatio) {
+        renderer.setPixelRatio(pixelRatio);
+        renderer.setSize(width, canvasHeight, false);
+      }
+      // Sur mobile, le canvas peut dépasser la fenêtre (barre d'adresse) : on garde la même échelle.
+      camera.fov = (2 * Math.atan((HALF_FOV * canvasHeight) / height) * 180) / Math.PI;
+      camera.aspect = width / canvasHeight;
+      camera.updateProjectionMatrix();
+      areas = texts.map((text, i) => {
+        if (i === 0) return { x: map.offsetLeft, y: map.offsetTop, w: map.offsetWidth, h: Math.max(map.offsetHeight, 120) };
+        if (!narrow) return { x: width * 0.46, y: 84, w: width * 0.52, h: height - 110 };
+        const article = text.firstElementChild as HTMLElement;
+        return { x: 12, y: 70, w: width - 24, h: Math.max(article.offsetTop - 78, 140) };
+      });
+      bounds = sections.map((section) => {
+        const h = section.offsetHeight;
+        const tail = parseFloat(getComputedStyle(section).paddingBottom);
+        return { top: section.offsetTop, height: h, hold: (h - tail - height) / h };
+      });
+      fade();
+      invalidate();
+    };
+
+    /** Textes : ils s'effacent en quittant l'écran, avec le voile blanc qui les porte. */
+    const fade = () => {
+      let strongest = 0;
+      let index = 0;
+      texts.forEach((text, i) => {
+        const away = Math.abs(text.getBoundingClientRect().top) / height;
+        const opacity = calm ? Number(away < 1) : 1 - clamp((away - 0.06) / 0.42);
+        // Opacité seule : les liens restent accessibles au clavier, le focus fait défiler jusqu'à eux.
+        text.style.opacity = String(opacity);
+        if (i && opacity > strongest) {
+          strongest = opacity;
+          index = i;
+        }
+      });
+      textVeil = strongest;
+      curtain.style.opacity = String(strongest);
+      if (narrow && index) {
+        const article = texts[index].firstElementChild as HTMLElement;
+        const scrolled = index === FINISH ? Math.max(0, -texts[index].getBoundingClientRect().top) : 0;
+        curtain.style.setProperty('--text-height', `${height - article.offsetTop + 20 + scrolled}px`);
+      }
+    };
+
+    /* ——— Défilement ——— */
+    /** Position dans la page : numéro de section et avancement dans la section. */
+    const readScroll = () => {
+      const y = window.scrollY;
+      let position = 0;
+      bounds.forEach(({ top, height: h }, i) => {
+        if (y >= top) position = i + Math.min((y - top) / h, 0.9999);
+      });
+      return position;
+    };
+    const momentAt = (position: number): Moment => {
+      const section = Math.min(Math.floor(position), FINISH);
+      const p = position - section;
+      const { hold } = bounds[section];
+      if (section === FINISH) return { section, travel: 0, plan: clamp(p / Math.max(hold, 0.01)) };
+      if (p <= hold) return { section, travel: 0, plan: hold > 0.001 ? p / hold : 0 };
+      return { section, travel: (p - hold) / (1 - hold), plan: 1 };
+    };
+
+    let position = 0;
+    const takeOff = (duration: number): Trip => {
+      main.dataset.away = 'true';
+      const from = lastShot ?? planShot(0, 0);
+      return {
+        from: { ...from, position: camera.position.clone(), target: from.target.clone() },
+        car: lastCar,
+        raised: stations.map((s) => ({ ...s.raised })),
+        progress: 0,
+        duration,
+        waiting: false,
+      };
+    };
+    const scrollToNow = (top: number) => {
+      const html = document.documentElement;
+      html.style.scrollBehavior = 'auto';
+      window.scrollTo(0, top);
+      html.style.scrollBehavior = '';
+    };
+    /** Navigation : le texte s'efface, la caméra vole jusqu'à la section, le nouveau texte arrive avec elle. */
+    const travelTo = async (section: HTMLElement) => {
+      const top = section.offsetTop;
+      if (calm) {
+        scrollToNow(top);
+        return;
+      }
+      if (Math.abs(top - window.scrollY) < 4) return;
+      peeked = -1;
+      const flight = takeOff(1.2);
+      flight.waiting = true;
+      trip = flight;
+      await wait(190);
+      if (signal.aborted) return;
+      peekLevel = 0;
+      scrollToNow(top);
+      position = readScroll();
+      const target = planShot(sections.indexOf(section), 0).target;
+      flight.duration = clamp(1.15 + flight.from.target.distanceTo(target) * 0.045, 1.2, 2.1);
+      flight.waiting = false;
+    };
+    document.addEventListener(
+      'click',
+      (event) => {
+        if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+        const hash = link?.getAttribute('href') ?? '';
+        const section = sections.find((s) => `#${s.id}` === hash);
+        if (!section) return;
+        event.preventDefault();
+        // L'état du routeur est conservé, pour que le bouton Retour du navigateur continue de marcher.
+        window.history.pushState(window.history.state, '', hash);
+        void travelTo(section).then(() => {
+          section.tabIndex = -1;
+          section.focus({ preventScroll: true });
+        });
+      },
+      { signal },
+    );
+
+    /* ——— Hot lap ——— */
+    const player: LapPlayer = createLapPlayer({
+      root: find('[data-stage="player"]'),
+      lap,
+      track,
+      projects,
+      signal,
+      onOpen() {
+        root.dataset.lap = 'true';
+        document.documentElement.style.overflow = 'hidden';
+        for (const { video } of stations) video.pause();
+      },
+      onClose() {
+        delete root.dataset.lap;
+        document.documentElement.style.overflow = '';
+        shadowKey = '';
+        invalidate();
+      },
+      onCut: race.resetCamera,
+    });
+
+    /* ——— Boucle ——— */
+    let request = 0;
+    let last = 0;
+    let slowTime = 0;
+    let slowFrames = 0;
+    /** Si les images arrivent trop lentement, on baisse la définition par paliers plutôt que la fluidité. */
+    const watchPace = (now: number) => {
+      if (!last) return;
+      // Une image isolée très longue (chargement, onglet en pause) ne compte pas plus qu'une image lente.
+      slowTime += Math.min(now - last, 100);
+      slowFrames += 1;
+      if (slowFrames < 50 && slowTime < 2000) return;
+      if (slowTime / slowFrames > SLOW_FRAME && pixelRatio > 1) {
+        pixelRatio = Math.max(1, pixelRatio - 0.25);
+        layout();
+      }
+      slowTime = slowFrames = 0;
+    };
+    const tick = (now: number) => {
+      request = window.requestAnimationFrame(tick);
+      watchPace(now);
+      const elapsed = last ? (now - last) / 1000 : 0;
+      const dt = Math.min(elapsed, 0.1);
+      last = now;
+      if (player.isOpen()) {
+        const frame = player.advance(dt);
+        const view = player.view();
+        if (view === 'board') return;
+        car.brake(frame.brake > BRAKING);
+        race.render(frame, dt, view, { width, height, canvasHeight, narrow });
+        return;
+      }
+      const goal = readScroll();
+      if (trip && !trip.waiting) {
+        // Temps réel : sur une machine lente, le texte ne reste pas caché plus longtemps.
+        trip.progress += Math.min(elapsed, 0.5) / trip.duration;
+        if (trip.progress > 0.68) delete main.dataset.away;
+        if (trip.progress >= 1) trip = null;
+        invalidate();
+      }
+      // Saut direct : barre de défilement, touche Fin, retour arrière.
+      if (!calm && !trip && Math.abs(goal - position) > JUMP) trip = takeOff(1.5);
+      if (!trip?.waiting) position = calm || trip ? goal : mix(position, goal, 1 - Math.exp(-dt * 7));
+      if (Math.abs(goal - position) < 1e-4) position = goal;
+      if (calm) peekLevel = Number(peeked >= 0 && position < 0.1);
+      else peekLevel = clamp(peekLevel + (peeked >= 0 && position < 0.1 ? dt / 0.9 : -dt / 0.7));
+
+      let moment = momentAt(position);
+      if (calm) {
+        // Animations réduites : un plan fixe par section.
+        const section = moment.travel > 0.5 ? moment.section + 1 : moment.section;
+        moment = { section, travel: 0, plan: section ? 0.2 : 0 };
+      }
+      const live = !calm && (moment.section <= count || trip !== null);
+      const key = [position, peekLevel, width, height, picked, peeked].join();
+      if (!live && key === drawnKey) return;
+      drawnKey = key;
+      draw(moment, calm ? 0 : now / 1000, dt);
+    };
+
+    window.addEventListener('resize', layout, { signal });
+    window.addEventListener('scroll', fade, { signal, passive: true });
+    const observer = new ResizeObserver(layout);
+    observer.observe(main);
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        window.cancelAnimationFrame(request);
+        last = 0;
+        if (!document.hidden) request = window.requestAnimationFrame(tick);
+        else if (player.isOpen()) player.pause();
+      },
+      { signal },
+    );
+    pins.forEach((pin, i) => pin.addEventListener('pointerenter', () => onPick(i), { signal }));
+    canvas.addEventListener('webglcontextlost', onLost, { signal });
+
+    layout();
+    position = readScroll();
+    draw(momentAt(position), 0, 0);
+    request = window.requestAnimationFrame(tick);
+
+    /** Au calme : images des virages, puis circuit du hot lap sur ordinateur, sans gêner le défilement. */
+    const prefetch = async () => {
+      if (!canPreloadMedia()) return;
+      await wait(1500);
+      for (const station of stations) {
+        await whenIdle();
+        if (signal.aborted) return;
+        await station.dress();
+      }
+      if (lite) return;
+      await wait(1200);
+      while (!signal.aborted && !race.isReady()) {
+        await whenIdle();
+        const busy = player.isOpen() || trip !== null || document.hidden || Math.abs(readScroll() - position) > 0.001;
+        if (!busy && !signal.aborted) race.prepare();
+        else await wait(900);
+      }
+    };
+    void prefetch();
+
+    return {
+      peek(index) {
+        peeked = index;
+      },
+      select(index) {
+        picked = index;
+      },
+      openLap: player.open,
+      preloadLap: player.preload,
+      detach() {
+        controller.abort();
+        observer.disconnect();
+        window.cancelAnimationFrame(request);
+        if (player.isOpen()) player.close();
+        for (const { video } of stations) video.pause();
+        trip = null;
+        pinLayer = null;
+        veil = null;
+        pins = [];
+        canvas.remove();
+      },
+    };
+  };
+
+  return { attach };
+}
+
+function loadTvFont(): Promise<unknown> {
+  const family = getComputedStyle(document.documentElement).getPropertyValue('--font-barlow').split(',')[0].trim();
+  if (!family) return Promise.resolve();
+  return Promise.all([600, 700].map((weight) => document.fonts.load(`${weight} 30px ${family}`))).catch(() => undefined);
+}

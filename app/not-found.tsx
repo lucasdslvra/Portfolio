@@ -36,7 +36,7 @@ export default function NotFound() {
           </p>
         </div>
       </main>
-      <SiteFooter variant="email" />
+      <SiteFooter />
     </>
   );
 }

@@ -1,5 +1,4 @@
-import type { CSSProperties } from 'react';
-import { FINISH_STRAIGHT, GRAVEL_TRAP, START_LINE, TRACK, TRACK_LABEL, VIEWBOX, turnLabel } from '@/lib/circuit';
+import { FINISH_STRAIGHT, GRAVEL_TRAP, START_LINE, TRACK, VIEWBOX, turnLabel } from '@/lib/circuit';
 import type { Point } from '@/lib/types';
 import { StartLine } from './CheckeredFlag';
 import styles from './TrackMap.module.css';
@@ -13,23 +12,14 @@ export type MapCorner = {
   turn: string;
   segment: string;
   marker: Point;
-  zoomOrigin: Point;
 };
 
-type HomeProps = {
-  variant: 'home';
-  corners: MapCorner[];
-  activeId: string | null;
-  /** Vue embarquée ouverte : la carte zoome sur le virage actif puis s'efface. */
-  zoomed?: boolean;
-  onSelect?: (id: string) => void;
-};
 type FilteredProps = { variant: 'filtered'; corners: MapCorner[]; visibleIds: string[] };
 type MiniProps = { variant: 'mini'; corner: MapCorner };
 type FinishProps = { variant: 'finish'; corners: MapCorner[] };
 type OfftrackProps = { variant: 'offtrack' };
 
-export type TrackMapProps = (HomeProps | FilteredProps | MiniProps | FinishProps | OfftrackProps) & {
+export type TrackMapProps = (FilteredProps | MiniProps | FinishProps | OfftrackProps) & {
   className?: string;
 };
 
@@ -54,13 +44,13 @@ function Label({ children }: { children: string }) {
   );
 }
 
-function Badge({ corner, r, fill, stroke, text, fontSize, strokeWidth = 0 }: {
-  corner: MapCorner; r: number; fill: string; stroke?: string; text: string; fontSize: number; strokeWidth?: number;
+function Badge({ corner, r, fill, text, fontSize }: {
+  corner: MapCorner; r: number; fill: string; text: string; fontSize: number;
 }) {
   const [x, y] = corner.marker;
   return (
     <g className={styles.pin}>
-      <circle cx={x} cy={y} r={r} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
+      <circle cx={x} cy={y} r={r} fill={fill} />
       <text x={x} y={y + fontSize * 0.35} textAnchor="middle" fontSize={badgeFontSize(corner.turn, fontSize)} fontWeight="700" fill={text} className={styles.label}>
         {corner.turn}
       </text>
@@ -75,51 +65,8 @@ export function badgeFontSize(turn: string, base: number): number {
   return base;
 }
 
-function homeLabel(corners: MapCorner[], activeId: string | null) {
-  const names = listNames(corners.map((c) => c.name));
-  const active = corners.find((c) => c.id === activeId);
-  const n = corners.length;
-  return (
-    `Tracé du circuit de Nevers Magny-Cours, avec ${n} virage${n > 1 ? 's' : ''} numéroté${n > 1 ? 's' : ''} : ${names}` +
-    (active ? `. ${turnLabel(active.turn)}, ${active.name}, en évidence.` : '.')
-  );
-}
-
 export function TrackMap(props: TrackMapProps) {
   const className = [styles.map, props.className].filter(Boolean).join(' ');
-
-  if (props.variant === 'home') {
-    const { corners, activeId, zoomed = false, onSelect } = props;
-    const active = corners.find((c) => c.id === activeId);
-    const [ox, oy] = active?.zoomOrigin ?? [340, 240];
-    const zoomStyle = { transformOrigin: `${ox}px ${oy}px` } as CSSProperties;
-    return (
-      <svg viewBox={VIEWBOX} role="img" aria-label={homeLabel(corners, activeId)} className={`${className} ${styles.home}`}>
-        <g className={styles.zoom} data-zoomed={zoomed} style={zoomStyle}>
-          <Track color="#141414" />
-          {active && <Segment d={active.segment} color="#C4161C" width={6} />}
-          <StartLine {...START_LINE} />
-          <g transform="translate(330 113) rotate(17)">
-            <path d="M-8 -6 L4 0 L-8 6" fill="none" stroke="#6A6A66" strokeWidth="2" />
-          </g>
-          <Label>{TRACK_LABEL}</Label>
-          {corners.map((corner) => {
-            const on = corner.id === activeId;
-            return (
-              <g
-                key={corner.id}
-                className={styles.hit}
-                data-corner={corner.id}
-                onClick={onSelect ? () => onSelect(corner.id) : undefined}
-              >
-                <Badge corner={corner} r={18} fill={on ? '#C4161C' : '#FFFFFF'} stroke={on ? '#C4161C' : '#141414'} strokeWidth={2.5} text={on ? '#FFFFFF' : '#141414'} fontSize={16} />
-              </g>
-            );
-          })}
-        </g>
-      </svg>
-    );
-  }
 
   if (props.variant === 'filtered') {
     const { corners, visibleIds } = props;
