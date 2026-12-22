@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
 import { canPreloadMedia } from '../intro';
-import { gearRatios, type Telemetry } from '../telemetry';
+import { readGearbox, type Telemetry } from '../telemetry';
 import { blendShots, frameShot, HALF_FOV, type Rect, type Shot } from './camera';
 import { buildCar } from './car';
 import { BRAKING, buildLap } from './lapData';
@@ -155,7 +155,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   freezeModel(model);
 
   scene.add(car.group);
-  const driveSound = createDriveSound(assets.engine, gearRatios(telemetry));
+  const gearbox = readGearbox(telemetry);
+  const driveSound = createDriveSound(assets.engine, gearbox);
   const race = createRace(renderer, track, decor, car, quality);
 
   /* ——— Étapes ——— */
@@ -644,7 +645,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       lap,
       track,
       projects,
-      createDrive: (get) => createDriveSession({ get, track, decor, telemetry, lap, sound: driveSound, onCut: race.resetCamera }),
+      createDrive: (get) => createDriveSession({ get, track, decor, gearbox, lap, sound: driveSound, onCut: race.resetCamera }),
       signal,
       onOpen() {
         root.dataset.lap = 'true';

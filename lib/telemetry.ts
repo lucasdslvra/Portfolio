@@ -164,14 +164,38 @@ export function gearRanges(telemetry: Telemetry): GearRanges {
   return ranges;
 }
 
-/** Tours par minute pour 1 km/h, par rapport : la médiane écarte les passages de rapport. */
-export function gearRatios(telemetry: Telemetry): Map<number, number> {
-  const all = new Map<number, number[]>();
-  for (const { gear, rpm, speed } of telemetry.samples) {
-    if (!gear || gear < 1 || !rpm || speed < 20) continue;
-    all.set(gear, [...(all.get(gear) ?? []), rpm / speed]);
-  }
-  return new Map(Array.from(all, ([gear, values]) => [gear, values.sort((a, b) => a - b)[values.length >> 1]]));
+/** Boîte de vitesses telle que je m'en sers : relevée sur le tour, par rapport engagé. */
+export type Gearbox = {
+  top: number;
+  /** Régime maximal observé (tr/min). */
+  maxRpm: number;
+  /** Tours par minute pour 1 km/h. */
+  ratio: Map<number, number>;
+  /** Vitesse (km/h) où je monte au rapport suivant, gaz ouverts, et où je redescends au précédent. */
+  up: Map<number, number>;
+  down: Map<number, number>;
+};
+
+export function readGearbox({ samples, maxRpm }: Telemetry): Gearbox {
+  const seen = { ratio: new Map<number, number[]>(), up: new Map<number, number[]>(), down: new Map<number, number[]>() };
+  const note = (list: Map<number, number[]>, gear: number, value: number) => list.set(gear, [...(list.get(gear) ?? []), value]);
+  samples.forEach(({ gear = 0, rpm = 0, speed, throttle }, i) => {
+    if (gear < 1) return;
+    if (rpm && speed > 20) note(seen.ratio, gear, rpm / speed);
+    const before = samples[i - 1]?.gear ?? gear;
+    if (before === gear - 1 && before > 0 && throttle > 0.9) note(seen.up, before, speed);
+    if (before === gear + 1) note(seen.down, before, speed);
+  });
+  // La médiane écarte les mesures prises pendant un passage de rapport.
+  const medians = (list: Map<number, number[]>) =>
+    new Map(Array.from(list, ([gear, values]) => [gear, values.sort((a, b) => a - b)[values.length >> 1]]));
+  return {
+    top: Math.max(...Array.from(seen.ratio.keys())),
+    maxRpm: maxRpm ?? Math.max(...samples.map((s) => s.rpm ?? 0)),
+    ratio: medians(seen.ratio),
+    up: medians(seen.up),
+    down: medians(seen.down),
+  };
 }
 
 /**

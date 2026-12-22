@@ -1,3 +1,4 @@
+import type { Gearbox } from '../telemetry';
 import { clamp } from './math';
 
 /**
@@ -18,10 +19,11 @@ const LOOPS = [
 
 const VOLUME = 0.6;
 const IDLE_RPM = 1900;
-/** Régime gaz ouverts à l'arrêt, puis au départ tant que l'embrayage patine. */
+/** Régime gaz ouverts à l'arrêt. */
 const REV_RPM = 7200;
-const LAUNCH_RPM = 5600;
-const MAX_RPM = 9400;
+/** Au départ, l'embrayage patine : le régime part d'ici et monte avec la vitesse jusqu'à ce qu'elle suffise. */
+const LAUNCH_RPM = 3900;
+const LAUNCH_GRIP = 0.4;
 /** Sifflement de la transmission (Hz par km/h), relevé sur l'enregistrement. */
 const WHINE = 4.9;
 
@@ -40,8 +42,7 @@ export type DriveNoise = {
   hit: number;
 };
 
-/** `ratios` : tours par minute pour 1 km/h, par rapport. */
-export function createDriveSound(url: string, ratios: Map<number, number>) {
+export function createDriveSound(url: string, gearbox: Gearbox) {
   let context: AudioContext | null = null;
   let output: GainNode | null = null;
   let apply: ((state: DriveNoise, rpm: number, load: number) => void) | null = null;
@@ -50,8 +51,8 @@ export function createDriveSound(url: string, ratios: Map<number, number>) {
   let rpm = IDLE_RPM;
   let load = 0;
   let gear = 1;
-  /** Passage de rapport en cours : gaz coupés en montant, coup de gaz en descendant. */
-  let shift = { left: 0, load: 0 };
+  /** Temps restant du coup de gaz donné en rétrogradant (s). */
+  let blip = 0;
 
   const build = async (ctx: AudioContext, out: GainNode) => {
     const response = await fetch(url);
@@ -124,7 +125,8 @@ export function createDriveSound(url: string, ratios: Map<number, number>) {
       }
       glide(ground.gain, state.rough * 0.9, 0.04);
       glide(tyres.gain, state.slip * clamp(state.speed / 60) * 0.5, 0.06);
-      if (state.gear !== last) burst('bandpass', 1500, 0.22, 0.06);
+      // Un rapport qui passe s'entend surtout dans le grave : 7 dB de plus pendant un dixième de seconde.
+      if (state.gear !== last) burst('lowpass', 130, 0.9, 0.14);
       if (state.hit > 0.05) burst('lowpass', 240, 0.4 + state.hit, 0.3);
       last = state.gear;
     };
@@ -134,7 +136,7 @@ export function createDriveSound(url: string, ratios: Map<number, number>) {
   const start = () => {
     running = true;
     rpm = IDLE_RPM;
-    load = shift.left = 0;
+    load = blip = 0;
     gear = 1;
     if (context && output) {
       output.gain.setTargetAtTime(muted ? 0 : VOLUME, context.currentTime, 0.05);
@@ -168,17 +170,18 @@ export function createDriveSound(url: string, ratios: Map<number, number>) {
       if (!running) return;
       if (context?.state === 'suspended') void context.resume();
       if (state.gear !== gear) {
-        if (state.gear > 0 && gear > 0) shift = state.gear > gear ? { left: 0.07, load: 0 } : { left: 0.12, load: 0.8 };
+        // En montant, la boîte passe gaz ouverts : seul le régime tombe.
+        if (state.gear > 0 && state.gear < gear) blip = 0.09;
         gear = state.gear;
       }
-      shift.left -= dt;
-      const wanted = shift.left > 0 ? shift.load : state.throttle;
+      blip -= dt;
+      const wanted = blip > 0 ? 0.7 : state.throttle;
       load += (wanted - load) * (1 - Math.exp(-dt * 22));
 
-      const geared = state.speed * (ratios.get(Math.max(state.gear, 1)) ?? 0);
-      const free = state.held ? REV_RPM : LAUNCH_RPM;
+      const geared = state.speed * (gearbox.ratio.get(Math.max(state.gear, 1)) ?? 0);
+      const free = state.held ? REV_RPM : LAUNCH_RPM + geared * LAUNCH_GRIP;
       const floor = state.gear <= 1 && state.throttle ? free : IDLE_RPM;
-      const target = Math.min(Math.max(geared, floor), MAX_RPM);
+      const target = Math.min(Math.max(geared, floor), gearbox.maxRpm);
       rpm += (target - rpm) * (1 - Math.exp(-dt * (state.held ? 6 : 24)));
       apply?.(state, rpm, load);
     },

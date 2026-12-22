@@ -1,5 +1,5 @@
 import { formatDelta, formatLapTime, plural } from '../format';
-import { gearRanges, type Telemetry } from '../telemetry';
+import type { Gearbox } from '../telemetry';
 import { createDrive } from './drive';
 import type { DriveSound } from './driveSound';
 import { trackEdges } from './edges';
@@ -33,7 +33,7 @@ type Options = {
   get: (name: string) => HTMLElement;
   track: Track;
   decor: Decor;
-  telemetry: Telemetry;
+  gearbox: Gearbox;
   lap: Lap;
   sound: DriveSound;
   /** La voiture vient d'être déplacée : la caméra se replace d'un coup. */
@@ -44,8 +44,8 @@ type Options = {
  * Tour conduit par le visiteur : feux de départ, commandes au clavier, chrono et comparaison au record.
  * La physique est dans drive.ts, le rendu dans race.ts.
  */
-export function createDriveSession({ get, track, decor, telemetry, lap, sound, onCut }: Options) {
-  const drive = createDrive(track, trackEdges(track, decor), gearRanges(telemetry));
+export function createDriveSession({ get, track, decor, gearbox, lap, sound, onCut }: Options) {
+  const drive = createDrive(track, trackEdges(track, decor), gearbox);
   const lights = get('lights');
   const lamps = Array.from(lights.children) as HTMLElement[];
   const hint = get('hint');

@@ -40,16 +40,22 @@ function duration(file: string): number {
 // 1. Vidéos : concaténation sans réencodage (même codec et mêmes réglages pour tous les clips).
 //    Son : chaque piste est étirée à la durée exacte de son clip (moins de 0,7 %, inaudible) pour rester
 //    calée sur l'image, sans blanc entre deux clips.
+//    L'enregistreur a capté le son en retard sur l'image (mesuré aux passages de rapport affichés au
+//    tableau de bord) : on l'avance d'autant.
 //    L'enregistrement est très bas (crêtes à −25 dB) : on le remonte de 22 dB.
+const SOUND_LAG = 0.09;
+let total = 0;
 const tracks = names.map((n, i) => {
   const target = duration(join(DIR, `${n}.mp4`));
+  total += target;
   const [rate, length] = execFileSync('ffprobe', [
     '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=sample_rate,duration', '-of', 'csv=p=0', join(SOURCES, `${n}.mp4`),
   ]).toString().trim().split(',').map(Number);
   const stretched = Math.round((rate * length) / target);
   return `[${i + 1}:a]asetpts=PTS-STARTPTS,asetrate=${stretched},aresample=48000,apad,atrim=0:${target.toFixed(5)}[a${i}]`;
 });
-const mix = `${tracks.join(';')};${names.map((_, i) => `[a${i}]`).join('')}concat=n=${names.length}:v=0:a=1,volume=22dB[son]`;
+const mix = `${tracks.join(';')};${names.map((_, i) => `[a${i}]`).join('')}concat=n=${names.length}:v=0:a=1,` +
+  `atrim=start=${SOUND_LAG},asetpts=PTS-STARTPTS,volume=22dB,apad,atrim=0:${total.toFixed(5)}[son]`;
 const sources = names.flatMap((n) => ['-i', join(SOURCES, `${n}.mp4`)]);
 const codecs = {
   mp4: ['-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart'],

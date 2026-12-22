@@ -10,6 +10,9 @@ export type LapFrame = {
   leds: number;
 };
 
+/** Retard de la télémétrie sur l'image de la vidéo (s), mesuré aux passages de rapport affichés au tableau de bord. */
+const TELEMETRY_LAG = 0.09;
+
 /** Télémétrie du tour complet, lue à n'importe quel instant. */
 export function buildLap(telemetry: Telemetry) {
   const { samples } = telemetry;
@@ -20,7 +23,7 @@ export function buildLap(telemetry: Telemetry) {
     duration,
     topSpeed: Math.max(...samples.map((s) => s.speed)),
     at(time: number): LapFrame {
-      const frame = frameAt(telemetry, time);
+      const frame = frameAt(telemetry, time + TELEMETRY_LAG);
       return {
         speed: frame.speed,
         throttle: frame.throttle,

@@ -1,5 +1,5 @@
 import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
-import { LED_COUNT, type GearRanges } from '../telemetry';
+import { LED_COUNT, LED_START_RPM, type Gearbox } from '../telemetry';
 import { HALF_WIDTH, KERB_WIDTH, type TrackEdges } from './edges';
 import type { LapFrame } from './lapData';
 import { clamp, mix, smoothstep, wrapAngle } from './math';
@@ -29,14 +29,16 @@ const STEP = 1 / 120;
 /** Demi-largeur de la voiture (m). */
 const HALF_CAR = 1;
 const HALF_LENGTH = 2.3;
+/** Temps minimal entre deux passages de rapport (s). */
+const SHIFT_TIME = 0.18;
 /** Distance gardée entre la carrosserie et l'axe du rail (m) : demi-épaisseur des murs de pneus et arrondi du relevé. */
 const RAIL_MARGIN = 0.6;
 const GRAVITY = 9.81;
 
 /* Performances calées sur la télémétrie du tour : accélérations et freinages relevés de 50 à 249 km/h. */
-const POWER = 183;
+const POWER = 224;
 const TRACTION = 8;
-const DRAG = 0.00036;
+const DRAG = 0.00042;
 const BRAKES = 15.3;
 const BRAKES_AERO = 0.00065;
 const GRIP = 17.5;
@@ -48,7 +50,7 @@ const TIGHTEST = 8.5;
  * Voiture conduite par le visiteur. Modèle volontairement simple : elle suit ses roues avant tant que
  * l'adhérence le permet, élargit au-delà, et perd du temps dans l'herbe, les graviers et contre les rails.
  */
-export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges) {
+export function createDrive(track: Track, edges: TrackEdges, box: Gearbox) {
   const { path, at, dir, index, step } = track;
   let x = 0;
   let z = 0;
@@ -61,6 +63,8 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
   let rolled = 0;
   let travelled = 0;
   let gear = 1;
+  /** Temps depuis le dernier passage de rapport (s). */
+  let engaged = 0;
   let rough = 0;
   let rest = 0;
   let off = false;
@@ -70,11 +74,17 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
   let exits = 0;
   let pedals = { throttle: 0, brake: 0 };
 
-  /** Vitesse de passage au rapport supérieur (km/h), d'après la télémétrie. */
-  const top = Math.max(...Array.from(ranges.keys()));
-  const shiftAt = (g: number): number => {
-    if (g >= top) return ranges.get(top)?.max ?? 250;
-    return ranges.get(g)?.max ?? shiftAt(g + 1) * 0.7;
+  /** Un rapport à la fois, aux vitesses où je les passe ; plus tôt en descente si on ne freine pas. */
+  const changeGear = (braking: boolean) => {
+    const kmh = Math.abs(speed) * 3.6;
+    engaged += STEP;
+    if (engaged < SHIFT_TIME) return;
+    const highest = box.up.get(gear - 1) ?? 0;
+    const slowest = braking ? Math.min(box.down.get(gear) ?? 0, highest) * 0.96 : highest * 0.8;
+    if (gear < box.top && kmh > (box.up.get(gear) ?? Infinity)) gear += 1;
+    else if (gear > 1 && kmh < slowest) gear -= 1;
+    else return;
+    engaged = 0;
   };
 
   /** Retrouve la position sur le tour, en cherchant autour de la précédente. */
@@ -128,6 +138,8 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
     speed -= clamp(speed, -resistance * STEP, resistance * STEP);
     // À l'arrêt, le frein enclenche la marche arrière.
     if (brake && !throttle && speed <= 0.01) speed = Math.max(speed - (4 + resistance) * STEP, -6);
+
+    changeGear(brake > 0);
 
     heading += speed * curvature * STEP;
     x += Math.cos(heading) * speed * STEP;
@@ -209,15 +221,14 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
     },
     frame(): LapFrame {
       const kmh = Math.abs(speed) * 3.6;
-      while (gear < top && kmh > shiftAt(gear) * 0.985) gear += 1;
-      while (gear > 1 && kmh < shiftAt(gear - 1) * 0.86) gear -= 1;
+      const rpm = kmh * (box.ratio.get(gear) ?? 0);
       const meters = (index(u) / N) * TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M;
       return {
         ...pedals,
         speed: kmh,
         gear: speed < -0.1 ? -1 : gear,
         distance: meters % TRACK_LENGTH_M,
-        leds: Math.round(clamp((kmh / shiftAt(gear) - 0.74) / 0.24) * LED_COUNT),
+        leds: Math.round(clamp((rpm - LED_START_RPM) / (box.maxRpm - LED_START_RPM)) * LED_COUNT),
       };
     },
     pose(): CarPose {
