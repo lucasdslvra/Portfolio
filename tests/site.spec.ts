@@ -88,7 +88,10 @@ test.describe('Accueil', () => {
     await expect(player).toBeVisible();
     await expect(player.locator('[data-lap="chrono"]')).not.toHaveText('0:00.000');
 
-    await player.getByRole('button', { name: 'À bord' }).click();
+    // La vidéo incrustée remplit son cadre, et un clic dessus monte à bord.
+    const film = await player.locator('[data-lap="film"]').boundingBox();
+    expect(await player.getByRole('button', { name: 'Agrandir la vue embarquée' }).boundingBox()).toEqual(film);
+    await player.getByRole('button', { name: 'Agrandir la vue embarquée' }).click();
     await expect(player).toHaveAttribute('data-view', 'board');
 
     // La bande basse présente le projet du virage, ou le tour là où il n'y en a pas.

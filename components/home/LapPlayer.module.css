@@ -52,10 +52,21 @@
   box-shadow: 0 0 0 1px var(--ink);
 }
 
-.inset video {
+/* La vidéo n'est pas dans le bouton : Firefox peut décaler le contenu d'un bouton d'une demi-hauteur. */
+.inset video,
+.player .inset button {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+}
+
+.inset video {
   object-fit: cover;
+}
+
+.player .inset button {
+  outline-offset: -4px;
 }
 
 .player[data-view='board'] .inset {
@@ -64,7 +75,10 @@
   aspect-ratio: auto;
   border: 0;
   box-shadow: none;
-  cursor: default;
+}
+
+.player[data-view='board'] .inset button {
+  display: none;
 }
 
 /* ——— Bandeau du virage ——— */
@@ -514,6 +528,7 @@
 
   .player[data-view='board'] .inset {
     grid-area: 2 / 1 / auto / span 2;
+    position: relative;
     margin: 0;
   }
 
