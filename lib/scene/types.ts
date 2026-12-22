@@ -22,6 +22,8 @@ export type SceneAssets = {
   telemetry: string;
   decor: string;
   terrain: string;
+  /** Boucles du moteur pour la conduite au clavier. */
+  engine: string;
   car: CarAssets;
   carLite: CarAssets;
 };
