@@ -3,7 +3,6 @@ import { Button } from '@/components/Button';
 import { CornerBadge } from '@/components/CornerBadge';
 import { ExternalLink } from '@/components/ExternalLink';
 import { primaryExternal } from '@/components/ProjectLinks';
-import { titleTransition } from '@/components/transitions';
 import { turnLabel } from '@/lib/circuit';
 import { formatMonthYear } from '@/lib/format';
 import type { ProjectSummary } from '@/lib/types';
@@ -19,17 +18,22 @@ export function ProjectPanel({ project, onBoard }: Props) {
   return (
     <>
       <article className={styles.article} aria-labelledby={`${project.slug}-titre`}>
-        <p className={styles.surtitle}>
+        <p className={styles.corner}>
           <CornerBadge n={corner.turn} state="active" size={32} />
-          {turnLabel(corner.turn)} · {corner.name} · {formatMonthYear(project.date)}
+          <span>
+            <span className="visually-hidden">{turnLabel(corner.turn)}, </span>
+            {corner.name}
+          </span>
         </p>
-        <h2 id={`${project.slug}-titre`} className="vt-title" style={titleTransition(project.slug)}>
+        <h2 id={`${project.slug}-titre`}>
           {project.title}
         </h2>
         <p>{project.description}</p>
         <dl className={styles.facts}>
           <dt>Type</dt>
-          <dd>{project.categoryLabel}</dd>
+          <dd>
+            {project.categoryLabel}, {formatMonthYear(project.date)}
+          </dd>
           <dt>Stack</dt>
           <dd>{project.stack.join(', ')}</dd>
           <dt>Statut</dt>

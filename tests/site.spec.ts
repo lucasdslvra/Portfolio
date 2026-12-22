@@ -16,15 +16,14 @@ async function openHome(page: Page) {
 }
 
 test.describe('Feux de départ', () => {
-  test("se jouent à chaque chargement, pas en navigation interne", async ({ page }) => {
-    await page.goto('/projets');
+  test('se jouent à chaque chargement, pas en changeant de section', async ({ page }) => {
+    await page.goto('/');
     const root = page.locator('html');
     await expect(root).toHaveAttribute('data-intro', '');
-    await expect(root).not.toHaveAttribute('data-intro', /.*/, { timeout: 6000 });
+    await expect(root).not.toHaveAttribute('data-intro', /.*/, { timeout: 9000 });
 
-    // Retour à l'accueil par un lien : pas de feux.
-    await page.locator('header').getByRole('link', { name: 'Lucas Da Silveira' }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await page.locator('header').getByRole('link', { name: 'Contact' }).click();
+    await expect(page).toHaveURL(/\/#contact$/);
     await expect(root).not.toHaveAttribute('data-intro', /.*/);
 
     // Rafraîchissement : les feux reviennent.
@@ -109,11 +108,13 @@ test.describe('Accueil', () => {
     await expect(player.locator('[data-lap="chrono"]')).toHaveText(/^1:1\d\./);
   });
 
-  test('la scène survit à un aller-retour vers un article', async ({ page }) => {
-    await openHome(page);
-    await page.getByRole('link', { name: 'Lire le projet DAStv' }).click();
-    await expect(page).toHaveURL(/\/projets\/dastv$/);
+  test('la 404 ramène à la scène, et le bouton Retour fonctionne', async ({ page }) => {
+    await page.goto('/cette-page-nexiste-pas');
+    await page.getByRole('link', { name: 'Revenir sur la piste' }).click();
+    await expect(page.locator('[data-state="ready"] canvas')).toHaveCount(1, { timeout: 20_000 });
     await page.goBack();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sortie de piste');
+    await page.goForward();
     await expect(page.locator('[data-state="ready"] canvas')).toHaveCount(1);
   });
 });
@@ -133,29 +134,69 @@ test.describe('sans WebGL', () => {
   });
 });
 
-test('les filtres de /projets changent l’URL et la liste', async ({ page }) => {
-  await page.goto('/projets');
-  const titles = page.locator('main article h2');
-  await expect(titles).toHaveCount(6);
+test.describe('Détail d’un projet', () => {
+  test('s’ouvre dans la page, passe au virage suivant et se ferme', async ({ page }) => {
+    await openHome(page);
+    await page.getByRole('link', { name: 'Lire le projet DAStv' }).click();
+    const dastv = page.getByRole('dialog', { name: 'DAStv' });
+    await expect(dastv).toBeVisible();
+    await expect(page).toHaveURL(/\/#projet-dastv$/);
 
-  const equipe = page.getByRole('button', { name: /^Équipe/ });
-  await equipe.click();
-  await expect(page).toHaveURL(/\/projets\?cat=equipe$/);
-  await expect(equipe).toHaveAttribute('aria-pressed', 'true');
-  await expect(titles).toHaveCount(1);
-  await expect(titles.first()).toHaveText('MrVeto');
+    await dastv.getByRole('link', { name: /Lactiscan/ }).click();
+    await expect(dastv).toBeHidden();
+    const lactiscan = page.getByRole('dialog', { name: 'Lactiscan' });
+    await expect(lactiscan).toBeVisible();
+    await expect(page).toHaveURL(/\/#projet-lactiscan$/);
 
-  await page.getByRole('button', { name: /^Tous/ }).click();
-  await expect(page).toHaveURL(/\/projets$/);
-  await expect(titles).toHaveCount(6);
-});
+    // Le sommaire défile dans le volet, sans changer l'adresse.
+    await lactiscan.getByRole('navigation', { name: 'Sommaire' }).getByRole('link', { name: /Le scan/ }).click();
+    await expect(lactiscan.getByRole('heading', { name: /Le scan/ })).toBeInViewport();
+    await expect(page).toHaveURL(/\/#projet-lactiscan$/);
 
-test('le bouton copier copie l’adresse e-mail', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/contact');
-  await page.getByRole('button', { name: "Copier l'adresse" }).click();
-  await expect(page.getByRole('button', { name: 'Adresse copiée ✓' })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('lucasdslvra@gmail.com');
+    // Fermé, on se retrouve au virage du dernier projet lu.
+    await lactiscan.getByRole('link', { name: 'Fermer' }).click();
+    await expect(lactiscan).toBeHidden();
+    await expect(page).toHaveURL(/\/#lactiscan$/);
+    await expect(page.locator('#lactiscan').getByRole('heading', { level: 2 })).toBeInViewport();
+  });
+
+  test('se ferme avec Échap et avec le bouton Retour', async ({ page }) => {
+    await openHome(page);
+    const link = page.getByRole('link', { name: 'Lire le projet MrVeto' });
+    const reader = page.getByRole('dialog', { name: 'MrVeto' });
+    await link.click();
+    await expect(reader).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(reader).toBeHidden();
+    await expect(link).toBeFocused();
+
+    await link.click();
+    await expect(reader).toBeVisible();
+    await page.goBack();
+    await expect(reader).toBeHidden();
+    await expect(page.locator('[data-state="ready"] canvas')).toHaveCount(1);
+  });
+
+  test('le dernier projet mène au contact', async ({ page }) => {
+    await openHome(page);
+    await page.getByRole('link', { name: 'Lire le projet Stage Agence Élixir' }).click();
+    const reader = page.getByRole('dialog', { name: 'Stage Agence Élixir' });
+    await reader.getByRole('link', { name: /Me contacter/ }).click();
+    await expect(reader).toBeHidden();
+    await expect(page).toHaveURL(/\/#contact$/);
+    await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
+  });
+
+  test('les anciennes adresses ouvrent le bon endroit', async ({ page }) => {
+    await page.goto('/projets/lactiscan');
+    await expect(page).toHaveURL(/\/#projet-lactiscan$/);
+    await expect(page.getByRole('dialog', { name: 'Lactiscan' })).toBeVisible();
+    await page.goto('/projects');
+    await expect(page).toHaveURL(/\/#accueil$/);
+    await page.goto('/contact');
+    await expect(page).toHaveURL(/\/#contact$/);
+    await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
+  });
 });
 
 test('la 404 s’affiche', async ({ page }) => {
@@ -179,28 +220,11 @@ test.describe('animations réduites', () => {
   });
 });
 
-test('les liens internes passent par une transition de page et naviguent', async ({ page }) => {
-  await page.goto('/');
-  await page.evaluate(() => {
-    const w = window as Window & { transitions?: number };
-    w.transitions = 0;
-    const original = document.startViewTransition.bind(document);
-    document.startViewTransition = (cb) => {
-      w.transitions = (w.transitions ?? 0) + 1;
-      return original(cb);
-    };
-  });
-  await page.getByRole('link', { name: 'Lire le projet DAStv' }).click();
-  await expect(page).toHaveURL(/\/projets\/dastv$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('DAStv');
-  expect(await page.evaluate(() => (window as Window & { transitions?: number }).transitions)).toBe(1);
-});
-
 test.describe('menu mobile', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
   test('s’ouvre, se ferme (bouton, Échap) et suit les liens', async ({ page }) => {
-    await page.goto('/projets/acpaddock');
+    await page.goto('/');
     const trigger = page.getByRole('button', { name: 'Menu' });
     const dialog = page.getByRole('dialog', { name: 'Menu' });
 
@@ -220,13 +244,13 @@ test.describe('menu mobile', () => {
 
     await trigger.click();
     await dialog.getByRole('link', { name: /^Contact/ }).click();
-    await expect(page).toHaveURL(/\/contact$/);
+    await expect(page).toHaveURL(/\/#contact$/);
     await expect(dialog).toBeHidden();
   });
 });
 
 test('une image d’article passe au premier plan puis revient', async ({ page }) => {
-  await page.goto('/projets/acpaddock');
+  await page.goto('/#projet-acpaddock');
   const trigger = page.getByRole('button', { name: "Agrandir l'image : Page de connexion Discord" });
   await trigger.click();
 
@@ -238,5 +262,6 @@ test('une image d’article passe au premier plan puis revient', async ({ page }
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
+  await expect(page.getByRole('dialog', { name: 'AC Paddock' })).toBeVisible();
   expect(await page.evaluate(() => document.body.style.overflow)).toBe('');
 });

@@ -639,6 +639,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         return;
       }
       const goal = readScroll();
+      // Un projet est ouvert par-dessus : une fois en place, la scène se met en pause.
+      if (root.dataset.reading && drawnKey && !trip && Math.abs(goal - position) < 1e-3) {
+        for (const { video } of stations) if (!video.paused) video.pause();
+        return;
+      }
       if (trip && !trip.waiting) {
         // Temps réel : sur une machine lente, le texte ne reste pas caché plus longtemps.
         trip.progress += Math.min(elapsed, 0.5) / trip.duration;

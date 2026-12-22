@@ -1,4 +1,4 @@
-import { FINISH_STRAIGHT, GRAVEL_TRAP, START_LINE, TRACK, VIEWBOX, turnLabel } from '@/lib/circuit';
+import { GRAVEL_TRAP, START_LINE, TRACK, VIEWBOX, turnLabel } from '@/lib/circuit';
 import type { Point } from '@/lib/types';
 import { StartLine } from './CheckeredFlag';
 import styles from './TrackMap.module.css';
@@ -14,19 +14,12 @@ export type MapCorner = {
   marker: Point;
 };
 
-type FilteredProps = { variant: 'filtered'; corners: MapCorner[]; visibleIds: string[] };
 type MiniProps = { variant: 'mini'; corner: MapCorner };
-type FinishProps = { variant: 'finish'; corners: MapCorner[] };
 type OfftrackProps = { variant: 'offtrack' };
 
-export type TrackMapProps = (FilteredProps | MiniProps | FinishProps | OfftrackProps) & {
+export type TrackMapProps = (MiniProps | OfftrackProps) & {
   className?: string;
 };
-
-export function listNames(names: string[]): string {
-  if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`;
-}
 
 function Track({ color, width = 12 }: { color: string; width?: number }) {
   return <path d={TRACK} fill="none" stroke={color} strokeWidth={width} strokeLinejoin="round" strokeLinecap="round" />;
@@ -34,14 +27,6 @@ function Track({ color, width = 12 }: { color: string; width?: number }) {
 
 function Segment({ d, color, width }: { d: string; color: string; width: number }) {
   return <path d={d} fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />;
-}
-
-function Label({ children }: { children: string }) {
-  return (
-    <text x="664" y="468" textAnchor="end" fontSize="13" fill="#6A6A66" className={`${styles.label} ${styles.caption}`}>
-      {children}
-    </text>
-  );
 }
 
 function Badge({ corner, r, fill, text, fontSize }: {
@@ -68,25 +53,6 @@ export function badgeFontSize(turn: string, base: number): number {
 export function TrackMap(props: TrackMapProps) {
   const className = [styles.map, props.className].filter(Boolean).join(' ');
 
-  if (props.variant === 'filtered') {
-    const { corners, visibleIds } = props;
-    const visible = corners.filter((c) => visibleIds.includes(c.id));
-    const label = visible.length
-      ? `Carte des virages : ${listNames(visible.map((c) => c.name))} en noir, les autres en gris`
-      : 'Carte des virages : aucun virage dans cette catégorie';
-    return (
-      <svg viewBox={VIEWBOX} role="img" aria-label={label} className={className}>
-        <Track color="#D6D5D1" />
-        {visible.map((c) => (
-          <Segment key={c.id} d={c.segment} color="#141414" width={13} />
-        ))}
-        {corners.map((c) => (
-          <Badge key={c.id} corner={c} r={20} fill={visibleIds.includes(c.id) ? '#C4161C' : '#B9B8B3'} text="#FFFFFF" fontSize={20} />
-        ))}
-      </svg>
-    );
-  }
-
   if (props.variant === 'mini') {
     const { corner } = props;
     return (
@@ -94,20 +60,6 @@ export function TrackMap(props: TrackMapProps) {
         <Track color="#D6D5D1" />
         <Segment d={corner.segment} color="#141414" width={14} />
         <Badge corner={corner} r={22} fill="#C4161C" text="#FFFFFF" fontSize={20} />
-      </svg>
-    );
-  }
-
-  if (props.variant === 'finish') {
-    return (
-      <svg viewBox={VIEWBOX} role="img" aria-label="Le circuit avec la ligne droite des stands, jusqu'à la ligne d'arrivée, mise en évidence" className={className}>
-        <Track color="#D6D5D1" />
-        <Segment d={FINISH_STRAIGHT} color="#141414" width={14} />
-        <StartLine {...START_LINE} />
-        {props.corners.map((c) => (
-          <circle key={c.id} cx={c.marker[0]} cy={c.marker[1]} r="13" fill="#B9B8B3" className={styles.pin} />
-        ))}
-        <Label>Circuit de Nevers Magny-Cours</Label>
       </svg>
     );
   }

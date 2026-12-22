@@ -6,9 +6,9 @@
 
 .heading {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-muted);
-  padding: 10px 0;
+  padding: 12px 0;
 }
 
 .list {
@@ -20,26 +20,16 @@
 
 .list a {
   display: flex;
-  gap: 10px;
-  align-items: baseline;
-  padding: 11px 0;
+  align-items: center;
+  padding: 8px 0;
+  line-height: 1.35;
   min-height: 44px;
   border-top: 1px solid var(--rule);
   font-size: 15px;
   text-decoration: none;
 }
 
-.n {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.list a:hover .n {
-  color: var(--red);
-}
-
-.details {
+.list a:hover .details {
   border-bottom: 1px solid var(--rule);
 }
 
@@ -48,7 +38,7 @@
   display: flex;
   align-items: center;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   list-style: none;
 }

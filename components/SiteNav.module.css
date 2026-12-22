@@ -1,7 +1,6 @@
 .header {
   position: relative;
-  /* Au-dessus du contenu : view-transition-name fait de l'en-tête un contexte
-     d'empilement, le menu mobile (position: fixed) y est donc enfermé. */
+  /* Au-dessus du contenu : le menu mobile (position: fixed) est enfermé dans ce contexte d'empilement. */
   z-index: 20;
   background: var(--bg);
   border-bottom: 1px solid var(--rule);
@@ -34,7 +33,7 @@
   gap: 12px;
   min-height: 44px;
   font-size: 19px;
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
 }
 
@@ -48,13 +47,10 @@
 
 .links a {
   display: inline-flex;
+  gap: 4px;
   align-items: center;
   min-height: 44px;
   text-decoration: none;
-}
-
-.links a[aria-current='page'] {
-  color: var(--red);
 }
 
 @media (max-width: 719px) {

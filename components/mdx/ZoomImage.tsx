@@ -163,7 +163,8 @@ export function ZoomImage({ src, alt, width, height, caption, sizes }: Props) {
               {caption && <figcaption className={styles.caption}>{caption}</figcaption>}
             </figure>
           </div>,
-          document.body,
+          // Dans un volet modal, le reste de la page est inerte : l'image agrandie doit y rester.
+          triggerRef.current?.closest('dialog') ?? document.body,
         )}
     </>
   );

@@ -8,8 +8,7 @@
 .section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  scroll-margin-top: 24px;
+  gap: 16px;
 }
 
 .section > * {
@@ -17,33 +16,23 @@
 }
 
 .h2 {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
   font-size: 32px;
   line-height: 1.1;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -0.02em;
-}
-
-.n {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--red);
 }
 
 .h3 {
   margin-top: 12px;
   font-size: 20px;
   line-height: 1.25;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .h4 {
   margin-top: 8px;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .p,
@@ -107,7 +96,7 @@
 }
 
 .table th {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-muted);
   font-size: 13px;
 }
@@ -134,10 +123,6 @@
   }
   .h2 {
     font-size: 26px;
-    gap: 12px;
-  }
-  .n {
-    font-size: 13px;
   }
   .p,
   .ul,

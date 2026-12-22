@@ -5,6 +5,7 @@ import { Button } from '@/components/Button';
 import { CornerBadge } from '@/components/CornerBadge';
 import { CornerList } from '@/components/CornerList';
 import { ExternalLink } from '@/components/ExternalLink';
+import { ReaderHost } from '@/components/reader/ReaderHost';
 import { TRACK, VIEWBOX, turnLabel } from '@/lib/circuit';
 import { holdIntro } from '@/lib/intro';
 import { CORNER_STAGE } from '@/lib/scene/corners';
@@ -24,6 +25,8 @@ type Props = {
   intro: ReactNode;
   nav: ReactNode;
   footer: ReactNode;
+  /** Détail complet de chaque projet (ProjectReader). */
+  readers: ReactNode;
 };
 
 /** loading : la scène se prépare ; ready : elle est affichée ; flat : pas de WebGL, page classique. */
@@ -50,7 +53,7 @@ function tailAfter(projects: ProjectSummary[], i: number): number {
  * Accueil : la maquette 3D de Magny-Cours, parcourue au défilement. Le contenu est du HTML classique,
  * rendu côté serveur ; lib/scene/stage.ts dessine la scène derrière lui et suit le défilement.
  */
-export function HomeStage({ projects, scene, lap, intro, nav, footer }: Props) {
+export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<StageHandle | null>(null);
   const [state, setState] = useState<State>('loading');
@@ -136,7 +139,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer }: Props) {
             </div>
             <div className={styles.lapBar}>
               <p>
-                Tour complet · <b>{lap.record}</b>
+                Mon record <b>{lap.record}</b>
               </p>
               {lapButton('secondary')}
             </div>
@@ -175,9 +178,6 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer }: Props) {
               </dl>
               <div className={styles.actions}>
                 {lapButton('primary')}
-                <Button href="/projets" variant="secondary" className={styles.button}>
-                  Tous les projets
-                </Button>
               </div>
             </div>
           </div>
@@ -218,6 +218,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer }: Props) {
       </div>
 
       <LapPlayer media={lap} projectCount={projects.length} />
+      <ReaderHost>{readers}</ReaderHost>
     </div>
   );
 }

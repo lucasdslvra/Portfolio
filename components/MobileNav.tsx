@@ -1,18 +1,16 @@
 'use client';
 
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { TRACK, VIEWBOX } from '@/lib/circuit';
 import { plural } from '@/lib/format';
 import type { Point } from '@/lib/types';
 import styles from './MobileNav.module.css';
-import type { NavSection } from './SiteNav';
 import { TrackGlyph } from './TrackGlyph';
 
 type NavProject = { id: string; turn: string; marker: Point; title: string; href: string };
 
-type Props = { current: NavSection; projects: NavProject[]; email: string; github: string };
+/** base : '' sur l'accueil, '/' ailleurs. */
+type Props = { base: string; projects: NavProject[]; email: string; github: string };
 
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -20,10 +18,9 @@ const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1
 type Phase = 'closed' | 'open' | 'closing';
 const CLOSE_FALLBACK = 400;
 
-export function MobileNav({ current, projects, email, github }: Props) {
+export function MobileNav({ base, projects, email, github }: Props) {
   const [phase, setPhase] = useState<Phase>('closed');
   const open = phase === 'open';
-  const pathname = usePathname();
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -35,19 +32,8 @@ export function MobileNav({ current, projects, email, github }: Props) {
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
   }, []);
 
-  // Lien suivi : le changement de page ferme le menu (pendant la transition de page,
-  // qui part d'une capture avec le menu ouvert). Lien vers la page en cours : fermeture animée.
-  const onNavigate = (href: string) => () => {
-    if (href === pathname || href.startsWith('#')) close(false);
-  };
-  // Sur l'accueil, ces deux liens restent dans la page : la caméra y vole.
-  const homeHref = current === 'accueil' ? '#accueil' : '/';
-  const contactHref = current === 'accueil' ? '#contact' : '/contact';
-
-  // Fermeture à chaque changement de page.
-  useEffect(() => {
-    setPhase('closed');
-  }, [pathname]);
+  const onNavigate = () => close(false);
+  const homeHref = `${base}#accueil`;
 
   // Filet de sécurité si l'événement animationend n'arrive pas.
   useEffect(() => {
@@ -95,9 +81,6 @@ export function MobileNav({ current, projects, email, github }: Props) {
     };
   }, [open, close]);
 
-  const activeHref = projects.find((p) => p.href === pathname)?.href;
-  const aria = (section: NavSection) => (current === section ? ('page' as const) : undefined);
-
   return (
     <div className={styles.root}>
       <button
@@ -125,26 +108,26 @@ export function MobileNav({ current, projects, email, github }: Props) {
         }}
       >
         <div className={styles.bar}>
-          <Link href={homeHref} className={styles.brand} onClick={onNavigate(homeHref)}>
+          <a href={homeHref} className={styles.brand} onClick={onNavigate}>
             <TrackGlyph width={28} height={20} stroke={44} />
             <span>Lucas Da Silveira</span>
-          </Link>
+          </a>
           <button type="button" className={styles.close} onClick={() => close()}>
             Fermer
           </button>
         </div>
 
         <nav aria-label="Menu principal" className={styles.links}>
-          <Link href={homeHref} aria-current={aria('accueil')} onClick={onNavigate(homeHref)}>
+          <a href={homeHref} onClick={onNavigate}>
             Accueil
-          </Link>
-          <Link href="/projets" aria-current={aria('projets')} onClick={onNavigate('/projets')}>
+          </a>
+          <a href={projects[0]?.href ?? homeHref} onClick={onNavigate}>
             Projets
             <span className={styles.meta}>{plural(projects.length, 'virage')}</span>
-          </Link>
-          <Link href={contactHref} aria-current={aria('contact')} onClick={onNavigate(contactHref)}>
+          </a>
+          <a href={`${base}#contact`} onClick={onNavigate}>
             Contact
-          </Link>
+          </a>
           <a href={github} target="_blank" rel="noopener">
             GitHub
             <span className={styles.arrow} aria-hidden="true">
@@ -157,33 +140,19 @@ export function MobileNav({ current, projects, email, github }: Props) {
         <div className={styles.circuit}>
           <svg width="150" height="106" viewBox={VIEWBOX} aria-hidden="true" focusable="false">
             <path d={TRACK} fill="none" stroke="#141414" strokeWidth="18" strokeLinejoin="round" strokeLinecap="round" />
-            {projects.map((p) => {
-              const on = p.href === activeHref;
-              return (
-                <circle
-                  key={p.id}
-                  cx={p.marker[0]}
-                  cy={p.marker[1]}
-                  r={on ? 30 : 26}
-                  fill={on ? '#C4161C' : '#FFFFFF'}
-                  stroke={on ? 'none' : '#141414'}
-                  strokeWidth="6"
-                />
-              );
-            })}
+            {projects.map((p) => (
+              <circle key={p.id} cx={p.marker[0]} cy={p.marker[1]} r="26" fill="#FFFFFF" stroke="#141414" strokeWidth="6" />
+            ))}
           </svg>
           <ol className={styles.projects} aria-label="Projets">
-            {projects.map((p) => {
-              const on = p.href === activeHref;
-              return (
-                <li key={p.id}>
-                  <Link href={p.href} aria-current={on ? 'page' : undefined} onClick={onNavigate(p.href)}>
-                    <span className={styles.n}>{p.turn}</span>
-                    {p.title}
-                  </Link>
-                </li>
-              );
-            })}
+            {projects.map((p) => (
+              <li key={p.id}>
+                <a href={p.href} onClick={onNavigate}>
+                  <span className={styles.n}>{p.turn}</span>
+                  {p.title}
+                </a>
+              </li>
+            ))}
           </ol>
         </div>
 

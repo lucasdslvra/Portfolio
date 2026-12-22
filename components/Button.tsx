@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import styles from './Button.module.css';
 
@@ -20,9 +19,9 @@ export function Button(props: AsLink | AsButton) {
       );
     }
     return (
-      <Link href={props.href} className={cls}>
+      <a href={props.href} className={cls}>
         {children}
-      </Link>
+      </a>
     );
   }
 

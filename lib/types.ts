@@ -40,8 +40,6 @@ export type ProjectSummary = {
   /** Captures dressées à côté de l'écran géant sur l'accueil (deux au plus). */
   shots: string[];
   onboard?: OnboardMedia;
-  /** Chemin du clip selon la convention, pour la mention « clip à venir ». */
-  clipHint: string;
   /** Position dans le tour parmi les virages occupés (1, 2, 3…). */
   position: number;
   corner: ProjectCorner;

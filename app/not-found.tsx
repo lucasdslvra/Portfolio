@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { Button } from '@/components/Button';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteNav } from '@/components/SiteNav';
-import { TextLink } from '@/components/TextLink';
 import { TrackMap } from '@/components/TrackMap';
 import styles from './not-found.module.css';
 
@@ -24,12 +23,12 @@ export default function NotFound() {
           </p>
           <div className={styles.actions}>
             <Button href="/">Revenir sur la piste</Button>
-            <TextLink href="/projets" className={styles.link}>
+            <a href="/#accueil" className={styles.link}>
               Voir les projets
-            </TextLink>
+            </a>
           </div>
         </div>
-        <div className={`${styles.map} vt-circuit`}>
+        <div className={styles.map}>
           <TrackMap variant="offtrack" />
           <p className={styles.note} aria-hidden="true">
             <span className={styles.dot} /> vous êtes ici · graviers d&apos;Adélaïde

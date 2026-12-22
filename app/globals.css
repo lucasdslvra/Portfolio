@@ -40,11 +40,11 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  scroll-padding-top: 24px;
 }
 
+/* Avec la scène, c'est la caméra qui voyage : le défilement, lui, est immédiat. */
 @media (prefers-reduced-motion: no-preference) {
-  html {
+  html:has([data-state='flat']) {
     scroll-behavior: smooth;
   }
 }
@@ -111,6 +111,11 @@ a:hover {
   outline: none;
 }
 
+strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9em;
@@ -151,7 +156,7 @@ code {
   padding: 0 22px;
   background: var(--ink);
   color: var(--bg);
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
 }
 
@@ -163,20 +168,14 @@ code {
 .h1 {
   font-size: clamp(44px, 5vw, 64px);
   line-height: 1;
-  font-weight: 600;
-  letter-spacing: -0.035em;
+  font-weight: 500;
+  letter-spacing: -0.03em;
 }
 
 .lead {
   font-size: 20px;
   line-height: 1.5;
   color: var(--text-soft);
-}
-
-.surtitle {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--red);
 }
 
 @media (max-width: 719px) {
@@ -186,72 +185,5 @@ code {
   }
   .lead {
     font-size: 17px;
-  }
-  .surtitle {
-    font-size: 14px;
-  }
-}
-
-/* ——— Transitions entre les pages (View Transitions API, voir PageTransitions) ——— */
-
-@keyframes page-out {
-  to {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
-
-@keyframes page-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-}
-
-::view-transition-old(root) {
-  animation: page-out 160ms ease-in both;
-}
-
-::view-transition-new(root) {
-  animation: page-in 320ms var(--ease-zoom) 80ms both;
-}
-
-/* L'en-tête reste en place, au-dessus des éléments qui glissent. */
-::view-transition-group(site-header) {
-  animation: none;
-  z-index: 10;
-}
-::view-transition-old(site-header) {
-  display: none;
-}
-::view-transition-new(site-header) {
-  animation: none;
-}
-
-/* Le tracé et le titre du projet glissent d'une page à l'autre. */
-::view-transition-group(*) {
-  animation-duration: 480ms;
-  animation-timing-function: var(--ease-zoom);
-}
-
-::view-transition-old(circuit),
-::view-transition-new(circuit) {
-  height: 100%;
-  object-fit: contain;
-}
-
-.vt-circuit {
-  view-transition-name: circuit;
-}
-
-.vt-title {
-  view-transition-name: var(--vt-title);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
   }
 }

@@ -102,8 +102,6 @@ export type Corner = (typeof CORNERS)[number];
 
 // Ligne d'arrivée : damier 2 × 4 cases à translate(277 111) rotate(17)
 export const START_LINE = { x: 277, y: 111, rotate: 17 };
-// Contact : la ligne droite des stands, du Lycée à l'arrivée
-export const FINISH_STRAIGHT = 'M89 147 L61 50 L62 45 L67 42 L89 40 L122 44 L130 48 L130 54 L129 60 L131 65 L149 71 L277 111';
 
 // 404 : le bac à graviers d'Adélaïde, à l'extérieur de l'épingle.
 export const GRAVEL_TRAP = { x: 112, y: 454 };

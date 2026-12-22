@@ -44,7 +44,8 @@ export function CornerList({ projects, selectedId, onPick, onLeave }: Props) {
               <span className={styles.text}>
                 <span className={styles.name}>{project.title}</span>
                 <span className={styles.corner}>
-                  {turnLabel(project.corner.turn)} · {project.corner.name}
+                  <span className="visually-hidden">{turnLabel(project.corner.turn)}, </span>
+                  {project.corner.name}
                 </span>
               </span>
               <time className={styles.date} dateTime={project.date.slice(0, 10)}>

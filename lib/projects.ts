@@ -1,17 +1,8 @@
 import { allProjects, type Project } from 'contentlayer/generated';
 import { versioned } from './assets';
-import { CORNERS, MARKER_MIN_DISTANCE, conventionalClip, cornerIndex, freeCorners, getCorner, type Corner } from './circuit';
-import type { Adjacent, Category, ProjectDetail, ProjectSummary, TocEntry } from './types';
-
-export const CATEGORIES: { key: Category; label: string }[] = [
-  { key: 'perso', label: 'Perso' },
-  { key: 'equipe', label: 'Équipe' },
-  { key: 'stage', label: 'Stage' },
-];
-
-export function isCategory(value: unknown): value is Category {
-  return CATEGORIES.some((c) => c.key === value);
-}
+import { CORNERS, MARKER_MIN_DISTANCE, cornerIndex, freeCorners, getCorner, type Corner } from './circuit';
+import { readerId } from './reader';
+import type { Adjacent, ProjectDetail, ProjectSummary, TocEntry } from './types';
 
 function isTocEntry(value: unknown): value is TocEntry {
   if (typeof value !== 'object' || value === null) return false;
@@ -35,7 +26,7 @@ function toDetail(doc: Project, corner: Corner, position: number): ProjectDetail
     : undefined;
   return {
     slug: doc.slug,
-    href: `/projets/${doc.slug}`,
+    href: `#${readerId(doc.slug)}`,
     title: doc.title,
     date: doc.date,
     category: doc.category,
@@ -48,7 +39,6 @@ function toDetail(doc: Project, corner: Corner, position: number): ProjectDetail
     cover: doc.cover,
     shots: doc.shots ?? [doc.cover],
     onboard,
-    clipHint: onboard?.clip ?? conventionalClip(corner),
     position,
     corner: {
       id: corner.id,
@@ -135,8 +125,9 @@ export function getProjects(): ProjectSummary[] {
   return all().map(toSummary);
 }
 
-export function getProject(slug: string): ProjectDetail | undefined {
-  return all().find((p) => p.slug === slug);
+/** Les mêmes, avec leur texte complet. */
+export function getProjectDetails(): ProjectDetail[] {
+  return all();
 }
 
 /** Précédent / suivant dans l'ordre du circuit ; aux extrémités, la ligne d'arrivée. */
@@ -151,14 +142,4 @@ export function getAdjacent(slug: string): Adjacent {
 
 export function getFreeCorners(): Corner[] {
   return freeCorners(all().map((p) => p.corner.id));
-}
-
-export function filterProjects(projects: ProjectSummary[], category: Category | null): ProjectSummary[] {
-  return category ? projects.filter((p) => p.category === category) : projects;
-}
-
-export function countByCategory(projects: ProjectSummary[]): Record<Category | 'all', number> {
-  const counts: Record<Category | 'all', number> = { all: projects.length, perso: 0, equipe: 0, stage: 0 };
-  for (const p of projects) counts[p.category] += 1;
-  return counts;
 }
