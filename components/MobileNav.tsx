@@ -4,8 +4,8 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { TRACK, VIEWBOX } from '@/lib/circuit';
 import { plural } from '@/lib/format';
 import type { Point } from '@/lib/types';
+import { Logo } from './Logo';
 import styles from './MobileNav.module.css';
-import { TrackGlyph } from './TrackGlyph';
 
 type NavProject = { id: string; turn: string; marker: Point; title: string; href: string };
 
@@ -109,7 +109,7 @@ export function MobileNav({ base, projects, email, github }: Props) {
       >
         <div className={styles.bar}>
           <a href={homeHref} className={styles.brand} onClick={onNavigate}>
-            <TrackGlyph width={28} height={20} stroke={44} />
+            <Logo size={24} />
             <span>Lucas Da Silveira</span>
           </a>
           <button type="button" className={styles.close} onClick={() => close()}>

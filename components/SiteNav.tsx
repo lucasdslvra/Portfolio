@@ -1,8 +1,8 @@
 import { getProjects } from '@/lib/projects';
 import { EMAIL, GITHUB_URL, SITE_NAME } from '@/lib/site';
+import { Logo } from './Logo';
 import { MobileNav } from './MobileNav';
 import styles from './SiteNav.module.css';
-import { TrackGlyph } from './TrackGlyph';
 
 /** home : la scène occupe tout l'écran, l'en-tête est fixe et les liens font voler la caméra. */
 export function SiteNav({ home = false }: { home?: boolean }) {
@@ -22,7 +22,7 @@ export function SiteNav({ home = false }: { home?: boolean }) {
       </a>
       <div className={`container ${styles.inner}`}>
         <a href={`${base}#accueil`} className={styles.brand} aria-current={home ? 'page' : undefined}>
-          <TrackGlyph />
+          <Logo />
           <span>{SITE_NAME}</span>
         </a>
         <nav aria-label="Navigation principale" className={styles.links}>

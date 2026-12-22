@@ -3,7 +3,6 @@ import type { Metadata } from 'next';
 import { Barlow_Condensed, Hanken_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { Analytics } from '@/components/Analytics';
-import AnimatedFavicon from '@/components/AnimatedFavicon';
 import { START_LIGHTS_SCRIPT, StartLights } from '@/components/StartLights';
 import { SITE_NAME, SITE_URL } from '@/lib/site';
 import './globals.css';
@@ -90,7 +89,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <StartLights />
         {children}
         <SpeedInsights />
-        <AnimatedFavicon />
       </body>
     </html>
   );
