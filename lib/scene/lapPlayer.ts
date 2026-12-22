@@ -3,6 +3,8 @@ import { formatLapTime } from '../format';
 import { LAP_TURNS, lapTurnAt } from '../lap';
 import { turnLabel } from '../circuit';
 import { gearLabel } from '../telemetry';
+import type { CarPose } from './drive';
+import type { DriveSession } from './driveSession';
 import type { Lap, LapFrame } from './lapData';
 import { clamp } from './math';
 import type { Track } from './track';
@@ -19,6 +21,8 @@ type Options = {
   lap: Lap;
   track: Track;
   projects: SceneProject[];
+  /** Conduite au clavier, créée avec les éléments de l'habillage. */
+  createDrive: (get: (name: string) => HTMLElement) => DriveSession;
   signal: AbortSignal;
   onOpen: () => void;
   onClose: () => void;
@@ -30,7 +34,7 @@ type Options = {
  * Lecteur du hot lap : lecture, vues, barre de temps et habillage TV, synchronisés avec la vidéo embarquée.
  * Le DOM est mis à jour directement, sans passer par React : tout change à chaque image.
  */
-export function createLapPlayer({ root, lap, track, projects, signal, onOpen, onClose, onCut }: Options) {
+export function createLapPlayer({ root, lap, track, projects, createDrive, signal, onOpen, onClose, onCut }: Options) {
   const get = <T extends Element = HTMLElement>(name: string) => {
     const element = root.querySelector<T>(`[data-lap="${name}"]`);
     if (!element) throw new Error(`[hot lap] élément « ${name} » introuvable`);
@@ -59,6 +63,8 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
   const brake = get('brake');
   const sector = get<SVGPathElement>('sector');
   const leds = Array.from(get('leds').children) as HTMLElement[];
+  const drive = createDrive(get);
+  const badge = get('badge');
   const views = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-view-button]'));
 
   let open = false;
@@ -85,6 +91,23 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     root.dataset.view = next;
     inset.disabled = next === 'board';
     for (const button of views) button.setAttribute('aria-pressed', String(button.dataset.viewButton === next));
+    onCut();
+  };
+  /** Passe du replay à la conduite ; le replay reprendra où il en était. */
+  const startDrive = () => {
+    setPlaying(false);
+    setView('chase');
+    root.dataset.mode = 'drive';
+    badge.textContent = 'Au volant';
+    drive.start();
+    // Le focus quitte le bouton : la barre d'espace freine, elle ne clique pas.
+    root.focus({ preventScroll: true });
+  };
+  const stopDrive = () => {
+    if (!drive.isActive()) return;
+    drive.stop();
+    root.dataset.mode = 'replay';
+    badge.textContent = 'Onboard';
     onCut();
   };
   const jump = (to: number) => {
@@ -116,9 +139,9 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     setText(fields.meta, project?.meta ?? idleTexts.meta ?? '');
     setText(fields.short, project?.short ?? idleTexts.short ?? '');
   };
-  const updateHud = (frame: LapFrame) => {
+  const updateHud = (frame: LapFrame, chrono: number) => {
     const u = track.uOf(frame.distance);
-    setText(fields.chrono, formatLapTime(time));
+    setText(fields.chrono, formatLapTime(chrono));
     setText(fields.speed, String(Math.round(frame.speed)));
     setText(fields.gear, gearLabel(frame.gear));
     setText(fields.altitude, `${Math.round(200 + track.trackHeight(u))} m`);
@@ -131,7 +154,7 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     dot.setAttribute('cx', x.toFixed(1));
     dot.setAttribute('cy', y.toFixed(1));
     // Au clavier, la barre de temps garde la valeur choisie tant que la lecture est en pause.
-    if (document.activeElement !== seek || playing) seek.value = String(time);
+    if (!drive.isActive() && (document.activeElement !== seek || playing)) seek.value = String(time);
     updateTurn(frame.distance);
     updateProject(frame.distance);
   };
@@ -152,6 +175,7 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     if (!open) return;
     open = false;
     setPlaying(false);
+    stopDrive();
     root.hidden = true;
     onClose();
     if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
@@ -161,11 +185,32 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     setPlaying(!playing);
   };
 
+  /* Conduite : proposée avec une souris (donc un ordinateur), sinon dès qu'une vraie touche est pressée. */
+  const offerDrive = () => {
+    root.dataset.keyboard = 'true';
+  };
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) offerDrive();
+  // Un clavier tactile n'indique pas la position de ses touches.
+  else window.addEventListener('keydown', (event) => event.code && offerDrive(), { signal });
+
   const on = <E extends HTMLElement>(element: E, type: string, listener: () => void) =>
     element.addEventListener(type, listener, { signal });
   on(quit, 'click', close);
   on(play, 'click', togglePlay);
   on(inset, 'click', () => setView('board'));
+  on(get('drive'), 'click', startDrive);
+  on(get('replay'), 'click', () => {
+    stopDrive();
+    setPlaying(true);
+  });
+  for (const [name, action] of [['restart', drive.restart], ['recover', drive.recover]] as const) {
+    on(get(name), 'click', () => {
+      action();
+      root.focus({ preventScroll: true });
+    });
+  }
+  window.addEventListener('blur', drive.release, { signal });
+  window.addEventListener('keyup', (event) => drive.isActive() && drive.press(event.code, false) && event.preventDefault(), { signal });
   on(seek, 'input', () => jump(Number(seek.value)));
   for (const button of views) on(button, 'click', () => setView(button.dataset.viewButton as LapView));
   // La vidéo rejoint le chrono dès qu'elle peut se positionner.
@@ -182,12 +227,24 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     'keydown',
     (event) => {
       if (!open) return;
-      if (event.key === 'Escape') close();
+      if (drive.isActive() && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (drive.press(event.code, true)) {
+          event.preventDefault();
+          return;
+        }
+        if (event.code === 'KeyR') drive.recover();
+      }
+      if (event.key === 'Escape' && drive.isActive()) {
+        stopDrive();
+        setPlaying(true);
+      } else if (event.key === 'Escape') close();
       else if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
         event.preventDefault();
         togglePlay();
       } else if (event.key === 'Tab') {
-        const items = Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled), input'));
+        const items = Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled), input')).filter(
+          (item) => item.getClientRects().length,
+        );
         const i = items.indexOf(document.activeElement as HTMLElement);
         if (event.shiftKey ? i <= 0 : i === items.length - 1) {
           event.preventDefault();
@@ -203,7 +260,12 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     isOpen: () => open,
     view: () => view,
     preload: loadFilm,
-    pause: () => setPlaying(false),
+    pause() {
+      setPlaying(false);
+      drive.release();
+    },
+    /** Voiture conduite par le visiteur ; null pendant le replay. */
+    pose: (): CarPose | null => (drive.isActive() ? drive.pose() : null),
     close,
     /** Ouvre le tour complet, ou monte à bord au début du virage d'un projet. */
     open(project?: SceneProject) {
@@ -221,6 +283,11 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
     },
     /** Avance d'une image et renvoie la télémétrie à afficher. */
     advance(dt: number): LapFrame {
+      if (drive.isActive()) {
+        const driven = drive.advance(dt);
+        updateHud(driven, drive.time());
+        return driven;
+      }
       const filmReady = film.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !film.seeking;
       // À bord, le chrono attend l'image ; dans les vues 3D, c'est la vidéo qui rattrape le chrono.
       const waiting = view === 'board' && !filmReady;
@@ -238,7 +305,7 @@ export function createLapPlayer({ root, lap, track, projects, signal, onOpen, on
         }
       }
       const frame = lap.at(time);
-      updateHud(frame);
+      updateHud(frame, time);
       return frame;
     },
   };

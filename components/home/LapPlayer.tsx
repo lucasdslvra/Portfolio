@@ -5,6 +5,7 @@ import { TURN_COUNT } from '@/lib/lap';
 import { ledColor } from '@/lib/scene/lapData';
 import { LED_COUNT } from '@/lib/telemetry';
 import type { OnboardMedia } from '@/lib/types';
+import { DriveControls, DriveOverlay } from './DriveControls';
 import styles from './LapPlayer.module.css';
 
 const VIEWS = [
@@ -26,7 +27,9 @@ export function LapPlayer({ media, projectCount }: Props) {
       className={styles.player}
       data-stage="player"
       data-view="chase"
+      data-mode="replay"
       data-project="false"
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="Replay du tour"
@@ -41,7 +44,9 @@ export function LapPlayer({ media, projectCount }: Props) {
       </div>
 
       <div className={styles.badge}>
-        <span className={styles.live}>Onboard</span>
+        <span className={styles.live} data-lap="badge">
+          Onboard
+        </span>
         <span data-lap="turn" />
       </div>
 
@@ -53,6 +58,10 @@ export function LapPlayer({ media, projectCount }: Props) {
         <div className={styles.record}>
           <span>Record perso</span>
           <span>{media.record}</span>
+        </div>
+        <div className={styles.record} hidden>
+          <span>Ton meilleur</span>
+          <span data-lap="best" />
         </div>
         <div className={styles.map}>
           <svg viewBox={VIEWBOX} aria-hidden="true" focusable="false">
@@ -113,7 +122,10 @@ export function LapPlayer({ media, projectCount }: Props) {
         </div>
       </div>
 
+      <DriveOverlay />
+
       <div className={styles.bar}>
+        <DriveControls />
         <button type="button" className={styles.play} data-lap="play" aria-label="Pause">
           <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
             <path className={styles.pauseIcon} d="M1 0h3.5v12H1zM7.5 0H11v12H7.5z" />

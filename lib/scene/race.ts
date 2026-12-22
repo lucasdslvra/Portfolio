@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Viewport } from './camera';
 import type { Car } from './car';
+import type { CarPose } from './drive';
 import type { LapFrame } from './lapData';
 import { clamp, wrapAngle } from './math';
 import { buildRealWorld, type RealWorld } from './realWorld';
@@ -8,6 +9,7 @@ import type { Track } from './track';
 import type { Decor, Quality } from './types';
 
 export type RaceView = 'chase' | 'heli';
+type RaceViewport = Viewport & { canvasHeight: number; narrow: boolean };
 
 /**
  * Hot lap en 3D : la voiture sur sa trajectoire, caméra derrière elle ou en hélicoptère, tout en mètres.
@@ -33,23 +35,38 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
     return world;
   };
 
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+  /** Pose de la voiture du replay, sur sa trajectoire. */
+  const replayPose = (carAt: RealWorld['carAt'], distance: number): CarPose => {
+    const u = track.uOf(distance);
+    const position = carAt(u);
+    const behind = carAt(u - 1.6);
+    const ahead = carAt(u + 1.6);
+    const yawOf = (a: number[], b: number[]) => Math.atan2(b[2] - a[2], b[0] - a[0]);
+    return {
+      position,
+      heading: yawOf(behind, ahead),
+      pitch: Math.atan2(ahead[1] - behind[1], Math.hypot(ahead[0] - behind[0], ahead[2] - behind[2])),
+      curvature: wrapAngle(yawOf(position, carAt(u + 5)) - yawOf(carAt(u - 5), position)) / (5 * track.step),
+      u,
+      along: 1,
+      rolled: distance,
+      rough: 0,
+    };
+  };
+
   return {
     isReady: () => world !== null,
     prepare,
     resetCamera() {
       rig = null;
     },
-    render(frame: LapFrame, dt: number, view: RaceView, viewport: Viewport & { canvasHeight: number; narrow: boolean }) {
+    /** `driven` : voiture conduite par le visiteur ; sinon elle suit la trajectoire du tour enregistré. */
+    render(frame: LapFrame, dt: number, view: RaceView, viewport: RaceViewport, driven: CarPose | null) {
       const { scene, carAt, follow } = prepare();
       const { step, trackHeight } = track;
       const heli = view === 'heli';
-      const u = track.uOf(frame.distance);
-      const p = carAt(u);
-      const behind = carAt(u - 1.6);
-      const ahead = carAt(u + 1.6);
-      const yawOf = (a: number[], b: number[]) => Math.atan2(b[2] - a[2], b[0] - a[0]);
-      const heading = yawOf(behind, ahead);
-      const curvature = wrapAngle(yawOf(p, carAt(u + 5)) - yawOf(carAt(u - 5), p)) / (5 * step);
+      const { position: p, heading, pitch, curvature, u, along, rolled, rough } = driven ?? replayPose(carAt, frame.distance);
       const speed = frame.speed / 3.6;
 
       // Caisse et caméra suivent avec un léger retard.
@@ -66,15 +83,16 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
         car.castShadow(true);
         car.blob.visible = car.marker.visible = false;
       }
-      const pitch = Math.atan2(ahead[1] - behind[1], Math.hypot(ahead[0] - behind[0], ahead[2] - behind[2]));
       car.group.scale.setScalar(1);
       car.group.position.set(...p);
+      if (rough && !still.matches) car.group.position.y += (Math.random() - 0.5) * 0.05 * rough;
       car.group.rotation.set(rig.lean, -heading, pitch + rig.dip);
-      car.roll(frame.distance, clamp(-curvature * 3.4, -0.3, 0.3));
+      car.roll(rolled, clamp(-curvature * 3.4, -0.3, 0.3));
 
       const { width, height, canvasHeight, narrow } = viewport;
       const [cx, cz] = [Math.cos(rig.yaw), Math.sin(rig.yaw)];
-      const roadAt = (meters: number) => trackHeight(u + meters / step);
+      /** Hauteur de la route `meters` devant la voiture. */
+      const roadAt = (meters: number) => p[1] + trackHeight(u + (meters * along) / step) - trackHeight(u);
       const lookAhead = 7;
       if (heli) {
         const back = narrow ? 46 : 38;

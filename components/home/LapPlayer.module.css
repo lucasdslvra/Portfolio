@@ -426,6 +426,21 @@
   color: var(--red);
 }
 
+/* ——— Conduite au clavier (voir DriveControls) : la vidéo et la barre de temps n'ont plus de sens ——— */
+
+.player:focus {
+  outline: none;
+}
+
+.record[hidden],
+.player[data-mode='drive'] .inset,
+.player[data-mode='drive'] .play,
+.player[data-mode='drive'] .timeline,
+.player[data-mode='drive'] .views,
+.player[data-mode='drive'] .lower p {
+  display: none;
+}
+
 /* ——— Téléphone tenu debout ——— */
 
 @media (max-width: 820px) and (orientation: portrait) {

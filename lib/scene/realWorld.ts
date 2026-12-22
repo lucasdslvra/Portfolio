@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HALF_WIDTH, KERB_WIDTH, trackEdges } from './edges';
 import { clamp, mix, seeded, smoothstep, type Pt } from './math';
 import {
   blockGeometry,
@@ -14,8 +15,6 @@ import {
 import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
 
-/** Demi-largeur de la piste (m). */
-const HALF_WIDTH = 6.5;
 const GRASS_TILE = 14;
 
 /** Panneaux 150 / 100 / 50 m : point de freinage (m de télémétrie) et côté de la piste. */
@@ -143,6 +142,7 @@ function sampleLoop(values: ArrayLike<number>, x: number): number {
  */
 export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, { lite, anisotropy }: Quality) {
   const { step, path, dir, at, trackHeight, groundHeight, index, uOf, bends, kerbs, grid } = track;
+  const { freeWidth, beds, heightAt } = trackEdges(track, decor);
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog('#e4e8e6', 350, 2300);
   const random = seeded(11);
@@ -258,9 +258,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     const offset = tight > 0 ? Math.sign(wanted) * Math.min(Math.abs(wanted), Math.max(0.86 / tight, 9.7)) : wanted;
     const x = p[0] * M - (tz / l) * offset;
     const z = p[1] * M + (tx / l) * offset;
-    const away = smoothstep(8, 19, Math.abs(offset));
-    const y = away ? mix(trackHeight(u), groundHeight(x / M, z / M) + 0.07, away) : trackHeight(u);
-    return [x, y, z];
+    return [x, heightAt(u, offset, x, z), z];
   };
   /** Positions le long du tour, resserrées dans les épingles. */
   const slices = (from: number, to: number, stride: number) => {
@@ -328,15 +326,6 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     ribbon(0, N, s * HALF_WIDTH, s * 20, -0.02, grass, { cols: 4, world: GRASS_TILE, step: 2 });
   }
 
-  /** Largeur libre entre l'axe de la piste et le rail (m). */
-  const freeWidth = (u: number, side: number) => {
-    const x = index(u) / 4;
-    const i = Math.floor(x);
-    const n = decor.free.length / 2;
-    const column = side > 0 ? 1 : 0;
-    return mix(decor.free[(i % n) * 2 + column], decor.free[((i + 1) % n) * 2 + column], x - i);
-  };
-
   /* Vibreurs : une bande continue collée au bord de piste, avec sa bande peinte derrière. */
   {
     const kerbMaterial = painted(
@@ -357,7 +346,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const length = (end - start) * step;
       const toEnd = (k: number) => Math.min(k, 1 - k) * length;
       const edge = (width: number) => (k: number) => side * (HALF_WIDTH + width * smoothstep(0, 5, toEnd(k)));
-      ribbon(start, end, side * HALF_WIDTH, edge(1.15), 0.015, kerbMaterial, { tile: [1, 3], rise: 0.05 });
+      ribbon(start, end, side * HALF_WIDTH, edge(KERB_WIDTH), 0.015, kerbMaterial, { tile: [1, 3], rise: 0.05 });
       const paint = (k: number) => {
         const room = Math.min(1.7, Math.max(0.02, freeWidth(mix(start, end, k), side) - 8.7));
         return edge(1.1)(k) + side * room * smoothstep(0, 22, toEnd(k));
@@ -382,19 +371,8 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       ),
       1,
     );
-    for (const b of bends) {
-      if (b.peak <= 1 / 150) continue;
-      const slow = b.peak > 1 / 90;
-      const from = b.start - (slow ? 34 : 10) / step;
-      const to = b.end + (slow ? 38 : 20) / step;
-      const length = (to - from) * step;
-      const side = -b.side;
-      const inner = HALF_WIDTH + 4;
-      const outer = (k: number) => {
-        const room = Math.min(freeWidth(mix(from, to, k), side) - HALF_WIDTH - 5.4, 34);
-        return side * (inner + Math.max(0.02, room * smoothstep(0, 26, Math.min(k, 1 - k) * length)));
-      };
-      ribbon(from, to, side * inner, outer, 0.02, gravel, { cols: 5, world: 7, step: 2 });
+    for (const { from, to, side, inner, outer } of beds) {
+      ribbon(from, to, side * inner, (k) => side * outer(k), 0.02, gravel, { cols: 5, world: 7, step: 2 });
     }
   }
 

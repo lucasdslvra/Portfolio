@@ -5,6 +5,7 @@ import type { Telemetry } from '../telemetry';
 import { blendShots, frameShot, HALF_FOV, type Rect, type Shot } from './camera';
 import { buildCar } from './car';
 import { BRAKING, buildLap } from './lapData';
+import { createDriveSession } from './driveSession';
 import { createLapPlayer, type LapPlayer } from './lapPlayer';
 import { clamp, ease, hump, mix } from './math';
 import { addModelTrees, buildModel, freezeModel } from './model';
@@ -641,6 +642,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       lap,
       track,
       projects,
+      createDrive: (get) => createDriveSession({ get, track, decor, telemetry, lap, onCut: race.resetCamera }),
       signal,
       onOpen() {
         root.dataset.lap = 'true';
@@ -690,7 +692,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         const view = player.view();
         if (view === 'board') return;
         car.brake(frame.brake > BRAKING);
-        race.render(frame, dt, view, { width, height, canvasHeight, narrow });
+        race.render(frame, dt, view, { width, height, canvasHeight, narrow }, player.pose());
         return;
       }
       const goal = readScroll();

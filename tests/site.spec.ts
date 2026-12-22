@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 
 const cornerList = 'ol[aria-label="Les virages du tour"]';
 
@@ -102,6 +102,47 @@ test.describe('Accueil', () => {
     await page.keyboard.press('Escape');
     await expect(player).toBeHidden();
     await expect(opener).toBeFocused();
+  });
+
+  test('en poursuite, le clavier prend le volant puis le rend', async ({ page }) => {
+    // Petite fenêtre : sans carte graphique, le départ se jouerait au ralenti.
+    await page.setViewportSize({ width: 860, height: 520 });
+    await openHome(page);
+    await page.getByRole('button', { name: 'Lancer un hot lap' }).first().click();
+    const player = page.getByRole('dialog', { name: 'Replay du tour' });
+    await player.getByRole('button', { name: 'Prendre le volant' }).click();
+    await expect(player.getByRole('button', { name: 'Agrandir la vue embarquée' })).toBeHidden();
+    await expect(player.getByRole('slider')).toBeHidden();
+
+    // Rien ne bouge avant l'extinction des feux.
+    const chrono = player.locator('[data-lap="chrono"]');
+    await page.keyboard.down('ArrowUp');
+    await expect(chrono).toHaveText('0:00.000');
+    await expect(player.locator('[data-lap="lights"]')).toBeHidden({ timeout: 20_000 });
+    await expect(player.locator('[data-lap="speed"]')).toHaveText(/^\d{2,3}$/, { timeout: 20_000 });
+    await expect(chrono).not.toHaveText('0:00.000');
+    await page.keyboard.up('ArrowUp');
+
+    // Échap rend le volant, sans fermer le replay.
+    await page.keyboard.press('Escape');
+    await expect(player.getByRole('button', { name: 'Agrandir la vue embarquée' })).toBeVisible();
+    await expect(player.getByRole('slider')).toBeVisible();
+  });
+
+  test('sans clavier, le volant n’est pas proposé', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ ...devices['Pixel 7'], baseURL });
+    const page = await context.newPage();
+    await page.addInitScript(() => sessionStorage.setItem('ld-intro', 'off'));
+    await openHome(page);
+    await page.getByRole('button', { name: 'Lancer un hot lap' }).first().tap();
+    const player = page.getByRole('dialog', { name: 'Replay du tour' });
+    const take = player.getByRole('button', { name: 'Prendre le volant' });
+    await expect(player).toBeVisible();
+    await expect(take).toBeHidden();
+    // Un clavier branché à une tablette se signale à sa première touche.
+    await page.keyboard.press('ArrowUp');
+    await expect(take).toBeVisible();
+    await context.close();
   });
 
   test('« Monter à bord » démarre au virage du projet', async ({ page }) => {
