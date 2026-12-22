@@ -1,6 +1,7 @@
 import { formatDelta, formatLapTime, plural } from '../format';
 import { gearRanges, type Telemetry } from '../telemetry';
 import { createDrive } from './drive';
+import type { DriveSound } from './driveSound';
 import { trackEdges } from './edges';
 import type { Lap, LapFrame } from './lapData';
 import type { Track } from './track';
@@ -34,6 +35,7 @@ type Options = {
   decor: Decor;
   telemetry: Telemetry;
   lap: Lap;
+  sound: DriveSound;
   /** La voiture vient d'être déplacée : la caméra se replace d'un coup. */
   onCut: () => void;
 };
@@ -42,7 +44,7 @@ type Options = {
  * Tour conduit par le visiteur : feux de départ, commandes au clavier, chrono et comparaison au record.
  * La physique est dans drive.ts, le rendu dans race.ts.
  */
-export function createDriveSession({ get, track, decor, telemetry, lap, onCut }: Options) {
+export function createDriveSession({ get, track, decor, telemetry, lap, sound, onCut }: Options) {
   const drive = createDrive(track, trackEdges(track, decor), gearRanges(telemetry));
   const lights = get('lights');
   const lamps = Array.from(lights.children) as HTMLElement[];
@@ -80,6 +82,12 @@ export function createDriveSession({ get, track, decor, telemetry, lap, onCut }:
     laps += 1;
   };
 
+  /** Envoie l'image au moteur sonore, puis la renvoie à l'affichage. */
+  const heard = (frame: LapFrame, dt: number, held: boolean): LapFrame => {
+    sound.update({ ...frame, ...drive.feel(), throttle: Number(holds('throttle')), held }, dt);
+    return frame;
+  };
+
   const restart = () => {
     drive.reset(GRID_M);
     countdown = time = laps = resultLeft = 0;
@@ -94,10 +102,12 @@ export function createDriveSession({ get, track, decor, telemetry, lap, onCut }:
     start() {
       active = true;
       pressed.clear();
+      sound.start();
       restart();
     },
     stop() {
       active = false;
+      sound.stop();
       pressed.clear();
       lights.hidden = hint.hidden = result.hidden = true;
     },
@@ -108,6 +118,12 @@ export function createDriveSession({ get, track, decor, telemetry, lap, onCut }:
     },
     /** Plus aucune touche enfoncée : la fenêtre a perdu le clavier. */
     release: () => pressed.clear(),
+    /** Onglet masqué. */
+    sleep() {
+      pressed.clear();
+      sound.sleep();
+    },
+    mute: sound.mute,
     /** Traite une touche de conduite ; renvoie faux si elle ne sert pas ici. */
     press(code: string, down: boolean): boolean {
       if (!(code in KEYS)) return false;
@@ -127,7 +143,7 @@ export function createDriveSession({ get, track, decor, telemetry, lap, onCut }:
           lamp.dataset.on = String(i < lit);
         });
         lights.hidden = countdown >= go;
-        return drive.frame();
+        return heard(drive.frame(), dt, true);
       }
       const steer = Number(holds('right')) - Number(holds('left'));
       drive.advance(dt, { throttle: Number(holds('throttle')), brake: Number(holds('brake')), steer }, (seconds) => {
@@ -139,7 +155,7 @@ export function createDriveSession({ get, track, decor, telemetry, lap, onCut }:
         resultLeft -= dt;
         if (resultLeft <= 0) result.hidden = true;
       }
-      return drive.frame();
+      return heard(drive.frame(), dt, false);
     },
   };
 }

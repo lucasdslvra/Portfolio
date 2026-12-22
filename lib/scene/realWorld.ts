@@ -8,6 +8,7 @@ import {
   gridIndex,
   hasDarkSeats,
   mergeStatic,
+  splitInTiles,
   seatTexture,
   standGeometry,
   tvFont,
@@ -16,6 +17,9 @@ import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
 
 const GRASS_TILE = 14;
+/** Côté des dalles du décor (m), et nombre d'indices à partir duquel un maillage est découpé. */
+const TILE = 260;
+const TILE_FROM = 6000;
 
 /** Panneaux 150 / 100 / 50 m : point de freinage (m de télémétrie) et côté de la piste. */
 const BRAKING_BOARDS = [
@@ -196,6 +200,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     },
     0.35,
   );
+  let ground: THREE.Mesh;
   {
     const n = grid.cols * grid.rows;
     const position = new Float32Array(n * 3);
@@ -219,7 +224,8 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
     geometry.setIndex(new THREE.BufferAttribute(gridIndex(grid.cols, grid.rows), 1));
     geometry.computeVertexNormals();
-    add(scene, geometry, grass).castShadow = false;
+    ground = add(scene, geometry, grass);
+    ground.castShadow = false;
 
     const horizon = new THREE.Mesh(new THREE.RingGeometry(600, 2900, 40), standard({ color: '#74805a' }, 0.3));
     horizon.rotation.x = -Math.PI / 2;
@@ -672,6 +678,9 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     }
   }
   mergeStatic(fixed);
+  for (const mesh of [ground, ...fixed.children]) {
+    if (mesh instanceof THREE.Mesh && mesh.geometry.index?.count > TILE_FROM) splitInTiles(mesh, TILE);
+  }
 
   addTrees(scene, decor.trees, groundHeight, random, lite);
 

@@ -139,6 +139,13 @@ export function LapPlayer({ media, projectCount }: Props) {
           </svg>
           <input data-lap="seek" type="range" min="0" max="100.2" step="0.05" defaultValue="0" aria-label="Position dans le tour" />
         </div>
+        <button type="button" className={styles.sound} data-lap="sound" aria-label="Son" aria-pressed="true" aria-keyshortcuts="M">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path className={styles.speaker} d="M3 9h4l6-5v16l-6-5H3z" />
+            <path className={styles.waves} d="M16.5 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13" />
+            <path className={styles.crossed} d="m16.5 9 5 6M21.5 9l-5 6" />
+          </svg>
+        </button>
         <div className={styles.views} role="group" aria-label="Caméra">
           {VIEWS.map(({ id, label }) => (
             <button key={id} type="button" data-view-button={id} aria-pressed={id === 'chase'}>

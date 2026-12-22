@@ -129,6 +129,23 @@ test.describe('Accueil', () => {
     await expect(player.getByRole('slider')).toBeVisible();
   });
 
+  test('le tour se joue avec le son, qui se coupe et reste coupé', async ({ page }) => {
+    await page.setViewportSize({ width: 860, height: 520 });
+    await openHome(page);
+    await page.getByRole('button', { name: 'Lancer un hot lap' }).first().click();
+    const player = page.getByRole('dialog', { name: 'Replay du tour' });
+    const film = page.locator('[data-lap="film"]');
+    const sound = player.getByRole('button', { name: 'Son', exact: true });
+    await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    await expect(film).toHaveJSProperty('muted', false);
+    await sound.click();
+    await expect(sound).toHaveAttribute('aria-pressed', 'false');
+    await expect(film).toHaveJSProperty('muted', true);
+
+    await openHome(page);
+    await expect(film).toHaveJSProperty('muted', true);
+  });
+
   test('sans clavier, le volant n’est pas proposé', async ({ browser, baseURL }) => {
     const context = await browser.newContext({ ...devices['Pixel 7'], baseURL });
     const page = await context.newPage();

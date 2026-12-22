@@ -14,6 +14,10 @@ export type LapView = 'chase' | 'heli' | 'board';
 
 /** Écart toléré entre la vidéo et le chrono avant de recaler franchement (s). */
 const MAX_DRIFT = 0.4;
+/** Volume de la vidéo : l'enregistrement est mixé fort. */
+const FILM_VOLUME = 0.7;
+/** Le visiteur a coupé le son : on s'en souvient d'une visite à l'autre. */
+const MUTED_KEY = 'ld-son-coupe';
 
 type Options = {
   /** Racine rendue par components/home/LapPlayer.tsx, pilotée ici à chaque image. */
@@ -44,6 +48,7 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
   const seek = get<HTMLInputElement>('seek');
   const play = get<HTMLButtonElement>('play');
   const quit = get<HTMLButtonElement>('quit');
+  const sound = get<HTMLButtonElement>('sound');
   const inset = get<HTMLButtonElement>('inset');
   const dot = get<SVGCircleElement>('dot');
   const fields = {
@@ -73,12 +78,34 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
   let view: LapView = 'chase';
   let turnIndex = -1;
   let projectIndex = -2;
+  let litLeds = -1;
   let opener: Element | null = null;
 
   const setText = (element: Element, value: string) => {
     if (element.textContent !== value) element.textContent = value;
   };
-  const playFilm = () => film.play().catch(() => undefined);
+  const showSound = (on: boolean) => {
+    sound.setAttribute('aria-pressed', String(on));
+    film.muted = !on;
+    drive.mute(!on);
+  };
+  /** Certains navigateurs refusent le son sans geste récent : la vidéo joue alors en silence. */
+  const playFilm = () =>
+    film.play().catch((error: unknown) => {
+      if (film.muted || !(error instanceof DOMException) || error.name !== 'NotAllowedError') return;
+      showSound(false);
+      void film.play().catch(() => undefined);
+    });
+  const toggleSound = () => {
+    const on = film.muted;
+    showSound(on);
+    try {
+      if (on) window.localStorage.removeItem(MUTED_KEY);
+      else window.localStorage.setItem(MUTED_KEY, '1');
+    } catch {
+      // Stockage bloqué : le choix vaut pour cette visite.
+    }
+  };
   const setPlaying = (on: boolean) => {
     playing = on;
     play.setAttribute('aria-label', on ? 'Pause' : 'Lecture');
@@ -147,9 +174,12 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
     setText(fields.altitude, `${Math.round(200 + track.trackHeight(u))} m`);
     throttle.style.transform = `scaleY(${frame.throttle.toFixed(3)})`;
     brake.style.transform = `scaleY(${frame.brake.toFixed(3)})`;
-    leds.forEach((led, i) => {
-      led.dataset.on = String(i < frame.leds);
-    });
+    if (frame.leds !== litLeds) {
+      litLeds = frame.leds;
+      leds.forEach((led, i) => {
+        led.dataset.on = String(i < litLeds);
+      });
+    }
     const [x, y] = track.svg(u);
     dot.setAttribute('cx', x.toFixed(1));
     dot.setAttribute('cy', y.toFixed(1));
@@ -197,6 +227,7 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
     element.addEventListener(type, listener, { signal });
   on(quit, 'click', close);
   on(play, 'click', togglePlay);
+  on(sound, 'click', toggleSound);
   on(inset, 'click', () => setView('board'));
   on(get('drive'), 'click', startDrive);
   on(get('replay'), 'click', () => {
@@ -238,6 +269,7 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
         stopDrive();
         setPlaying(true);
       } else if (event.key === 'Escape') close();
+      else if (event.key.toLowerCase() === 'm' && !event.ctrlKey && !event.metaKey && !event.altKey) toggleSound();
       else if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
         event.preventDefault();
         togglePlay();
@@ -255,6 +287,14 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
     { signal },
   );
   drawProfile();
+  film.volume = FILM_VOLUME;
+  let muted = false;
+  try {
+    muted = window.localStorage.getItem(MUTED_KEY) !== null;
+  } catch {
+    // Stockage bloqué : le son reste actif.
+  }
+  showSound(!muted);
 
   return {
     isOpen: () => open,
@@ -262,7 +302,7 @@ export function createLapPlayer({ root, lap, track, projects, createDrive, signa
     preload: loadFilm,
     pause() {
       setPlaying(false);
-      drive.release();
+      drive.sleep();
     },
     /** Voiture conduite par le visiteur ; null pendant le replay. */
     pose: (): CarPose | null => (drive.isActive() ? drive.pose() : null),

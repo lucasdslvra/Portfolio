@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
 import { canPreloadMedia } from '../intro';
-import type { Telemetry } from '../telemetry';
+import { gearRatios, type Telemetry } from '../telemetry';
 import { blendShots, frameShot, HALF_FOV, type Rect, type Shot } from './camera';
 import { buildCar } from './car';
 import { BRAKING, buildLap } from './lapData';
 import { createDriveSession } from './driveSession';
+import { createDriveSound } from './driveSound';
 import { createLapPlayer, type LapPlayer } from './lapPlayer';
 import { clamp, ease, hump, mix } from './math';
 import { addModelTrees, buildModel, freezeModel } from './model';
@@ -18,8 +19,8 @@ import type { Decor, Quality, SceneData, SceneProject } from './types';
 const NARROW = 820;
 /** Au-delà de ce saut (en sections), la caméra s'envole au lieu de suivre la piste à toute allure. */
 const JUMP = 1.6;
-/** Durée d'une image au-dessus de laquelle la définition baisse d'un cran (ms). */
-const SLOW_FRAME = 27;
+/** Durée d'une image au-dessus de laquelle la définition baisse d'un cran (ms) : sous 45 images par seconde. */
+const SLOW_FRAME = 22;
 
 type Attachment = {
   root: HTMLElement;
@@ -154,6 +155,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   freezeModel(model);
 
   scene.add(car.group);
+  const driveSound = createDriveSound(assets.engine, gearRatios(telemetry));
   const race = createRace(renderer, track, decor, car, quality);
 
   /* ——— Étapes ——— */
@@ -642,7 +644,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       lap,
       track,
       projects,
-      createDrive: (get) => createDriveSession({ get, track, decor, telemetry, lap, onCut: race.resetCamera }),
+      createDrive: (get) => createDriveSession({ get, track, decor, telemetry, lap, sound: driveSound, onCut: race.resetCamera }),
       signal,
       onOpen() {
         root.dataset.lap = 'true';

@@ -361,6 +361,35 @@
   display: none;
 }
 
+.player .sound {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+
+.player .sound:hover {
+  color: var(--red);
+}
+
+.sound svg {
+  width: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.sound .speaker {
+  fill: currentColor;
+  stroke-linejoin: round;
+}
+
+.sound[aria-pressed='true'] .crossed,
+.sound[aria-pressed='false'] .waves {
+  display: none;
+}
+
 .timeline {
   position: relative;
   flex: 1;
@@ -511,7 +540,7 @@
   }
 
   .timeline {
-    flex: 1 1 calc(100% - 60px);
+    flex: 1 1 calc(100% - 116px);
   }
 
   .views {

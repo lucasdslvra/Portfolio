@@ -64,6 +64,9 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
   let rough = 0;
   let rest = 0;
   let off = false;
+  let slip = 0;
+  /** Choc le plus fort contre un rail depuis la dernière lecture (0 à 1). */
+  let hit = 0;
   let exits = 0;
   let pedals = { throttle: 0, brake: 0 };
 
@@ -113,6 +116,7 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
     const demand = steer * Math.min(1 / TIGHTEST, (1.06 * grip) / v2);
     const left = grip * Math.sqrt(1 - (0.6 * brake) ** 2);
     curvature = clamp(demand, -left / v2, left / v2);
+    slip = dirt ? 0 : clamp(((Math.abs(demand) * v2) / left - 0.98) / 0.2);
 
     let force = throttle * Math.min(TRACTION * mix(1, 0.5, dirt), POWER / Math.max(v, 8));
     const slope = track.trackHeight(u + 2) - track.trackHeight(u - 2);
@@ -144,6 +148,7 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
       offset = side * room;
       const outwards = Math.sin(angle) * side * Math.sign(speed || 1);
       if (outwards > 0) {
+        hit = Math.max(hit, clamp((outwards * v) / 14));
         speed *= 1 - Math.min(0.8, outwards * 0.9);
         heading = road + (Math.cos(angle) >= 0 ? -side * 0.02 : Math.PI + side * 0.02);
       }
@@ -164,7 +169,7 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
     x = p[0] * M;
     z = p[1] * M;
     heading = Math.atan2(t[1], t[0]);
-    speed = steer = curvature = offset = rough = rest = 0;
+    speed = steer = curvature = offset = rough = rest = slip = hit = 0;
     gear = 1;
     off = false;
     pedals = { throttle: 0, brake: 0 };
@@ -195,6 +200,12 @@ export function createDrive(track: Track, edges: TrackEdges, ranges: GearRanges)
       const count = exits;
       exits = 0;
       return count;
+    },
+    /** Ce que la voiture subit, pour le son. */
+    feel() {
+      const felt = { slip, rough, hit };
+      hit = 0;
+      return felt;
     },
     frame(): LapFrame {
       const kmh = Math.abs(speed) * 3.6;

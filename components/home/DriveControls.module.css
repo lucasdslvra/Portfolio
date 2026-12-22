@@ -17,10 +17,81 @@
   background: var(--ink);
   color: #fff;
   font: 600 15px/1 var(--font-sans);
+  overflow: hidden;
+  isolation: isolate;
+  animation: arrive 0.5s 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
-[data-keyboard] > button.take:hover {
+/* Le fond monte dans les tours, de gauche à droite comme les LED du volant. */
+.take::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   background: var(--red);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.28s cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.take:hover::before,
+.take:focus-visible::before {
+  transform: none;
+}
+
+/* Au repos, le volant donne de temps en temps un coup à gauche puis à droite. */
+.take svg {
+  animation: steer 5s 1.2s ease-in-out infinite;
+  transition: rotate 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.take:hover svg,
+.take:focus-visible svg {
+  rotate: 90deg;
+  animation: none;
+}
+
+.take:active svg {
+  rotate: 130deg;
+}
+
+@keyframes arrive {
+  from {
+    clip-path: inset(0 100% 0 0);
+    transform: translateX(-16px);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes steer {
+  0%,
+  62%,
+  100% {
+    transform: none;
+  }
+  70% {
+    transform: rotate(-38deg);
+  }
+  82% {
+    transform: rotate(46deg);
+  }
+  92% {
+    transform: rotate(-8deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-mode='replay'] > button.take,
+  .take svg {
+    animation: none;
+  }
+
+  .take::before,
+  .take svg {
+    transition: none;
+  }
 }
 
 .take svg {

@@ -20,6 +20,7 @@ export function getSceneData(projects: ProjectSummary[]): SceneData {
       telemetry: versioned(HOT_LAP.telemetry),
       decor: versioned('/3d/decor.json'),
       terrain: versioned('/3d/terrain.json'),
+      engine: versioned('/3d/moteur.mp3'),
       car: car(''),
       carLite: car('-lite'),
     },

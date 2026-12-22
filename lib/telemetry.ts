@@ -164,6 +164,16 @@ export function gearRanges(telemetry: Telemetry): GearRanges {
   return ranges;
 }
 
+/** Tours par minute pour 1 km/h, par rapport : la médiane écarte les passages de rapport. */
+export function gearRatios(telemetry: Telemetry): Map<number, number> {
+  const all = new Map<number, number[]>();
+  for (const { gear, rpm, speed } of telemetry.samples) {
+    if (!gear || gear < 1 || !rpm || speed < 20) continue;
+    all.set(gear, [...(all.get(gear) ?? []), rpm / speed]);
+  }
+  return new Map(Array.from(all, ([gear, values]) => [gear, values.sort((a, b) => a - b)[values.length >> 1]]));
+}
+
 /**
  * LED allumées : le régime entre LED_START_RPM (aucune LED) et maxRpm (12 LED), comme de vraies
  * LED de passage de rapport ; sinon la part de vitesse dans le rapport engagé.
