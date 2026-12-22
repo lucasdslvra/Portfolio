@@ -52,10 +52,21 @@
   box-shadow: 0 0 0 1px var(--ink);
 }
 
-.inset video {
+/* La vidéo n'est pas dans le bouton : Firefox peut décaler le contenu d'un bouton d'une demi-hauteur. */
+.inset video,
+.player .inset button {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+}
+
+.inset video {
   object-fit: cover;
+}
+
+.player .inset button {
+  outline-offset: -4px;
 }
 
 .player[data-view='board'] .inset {
@@ -64,7 +75,10 @@
   aspect-ratio: auto;
   border: 0;
   box-shadow: none;
-  cursor: default;
+}
+
+.player[data-view='board'] .inset button {
+  display: none;
 }
 
 /* ——— Bandeau du virage ——— */
@@ -173,6 +187,7 @@
 }
 
 .number {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   padding: calc(var(--u) * 0.6) calc(var(--u) * 1.4);
@@ -430,9 +445,10 @@
     width: 36vw;
   }
 
+  /* Sous le badge : un nom de virage long passerait sous le chrono. */
   .times {
     right: 12px;
-    top: 12px;
+    top: 44px;
     width: 38vw;
     min-width: 132px;
   }
@@ -449,6 +465,7 @@
   .telemetry {
     right: 12px;
     bottom: calc(var(--bar) + 12px);
+    width: max(190px, calc(var(--u) * 27));
   }
 
   .lower {
@@ -514,6 +531,7 @@
 
   .player[data-view='board'] .inset {
     grid-area: 2 / 1 / auto / span 2;
+    position: relative;
     margin: 0;
   }
 
