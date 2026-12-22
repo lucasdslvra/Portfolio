@@ -51,7 +51,24 @@ type Trip = {
 
 type Moment = { section: number; travel: number; plan: number };
 
+/** Attente la plus longue du premier clip une fois la voiture prête (ms). */
+const FIRST_CLIP_WAIT = 1500;
+/** Passé ce délai depuis l'arrivée sur la page, le circuit du hot lap attend un moment calme (ms). */
+const RACE_DEADLINE = 3000;
+/** Attente la plus longue des nuanceurs avant une première image (ms). */
+const COMPILE_WAIT = 2000;
+/** Temps laissé à un clip pour se charger avant de passer au suivant (ms). */
+const CLIP_TURN = 6000;
+
+/** Les feux de départ cachent encore la page. */
+const behindLights = () => document.documentElement.dataset.intro === '';
+
+/** Animations réduites : les écrans restent sur une image fixe. */
+const stillPage = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+/** Rend la main au navigateur entre deux étapes de la construction. */
+const breathe = () => wait(0);
 const whenIdle = () =>
   new Promise<void>((resolve) => {
     if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 4000 });
@@ -75,7 +92,11 @@ export function loadStage(data: SceneData): Promise<Stage> {
   return shared;
 }
 
-type Stage = { attach: (attachment: Attachment) => StageHandle };
+type Stage = {
+  attach: (attachment: Attachment) => StageHandle;
+  /** Voiture prête à dessiner et premier virage chargé : les feux de départ peuvent s'éteindre. */
+  settled: Promise<unknown>;
+};
 
 /**
  * Accueil en 3D : une maquette blanche de Magny-Cours, parcourue au défilement.
@@ -94,6 +115,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   renderer.shadowMap.autoUpdate = false;
   const quality: Quality = { lite, anisotropy: renderer.capabilities.getMaxAnisotropy() };
 
+  // La voiture se télécharge en même temps que le reste, sans retenir la construction du circuit.
+  const car = buildCar(lite ? assets.carLite : assets.car, quality);
   const [telemetry, decor, terrain] = await Promise.all([
     fetchJson<Telemetry>(assets.telemetry),
     fetchJson<Decor>(assets.decor),
@@ -102,9 +125,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     Promise.race([loadTvFont(), wait(2500)]),
   ]);
 
+  await breathe();
   const lap = buildLap(telemetry);
   const track = buildTrack(decor.track, terrain);
   const model = buildModel(renderer, track, decor, lap.samples, quality);
+  await breathe();
   const { scene, sun, fog } = model;
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
 
@@ -127,7 +152,6 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   addModelTrees(model, track, decor, sightLines, lite);
   freezeModel(model);
 
-  const car = buildCar(lite ? assets.carLite : assets.car, quality);
   scene.add(car.group);
   const race = createRace(renderer, track, decor, car, quality);
 
@@ -305,6 +329,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     const next = travel > 0.5 && section < count ? section : live;
     stations.forEach((station, i) => station.play(i === live || i === next, calm, dt, time * 1000));
 
+    // Le clip du virage suivant se charge pendant qu'on regarde celui-ci.
+    if (isStation && section < count && !calm && canPreloadMedia()) stations[section].loadVideo();
+
     /* Voiture : elle rejoue le virage à l'écran, puis prend la route avec le défilement. */
     let distance = mix(from, to, eased);
     let free: number | null = null;
@@ -419,8 +446,31 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     });
   };
 
-  /* La voiture arrive après le reste. */
-  car.ready.then(invalidate).catch((error) => console.warn('[scène 3D] voiture non chargée', error));
+  /** Nuanceurs compilés à part quand la carte graphique le permet : les premières images ne figent pas les feux. */
+  const compile = () => Promise.race([renderer.compileAsync(scene, camera).catch(() => undefined), wait(COMPILE_WAIT)]);
+
+  /* La voiture peut arriver après le reste. */
+  const carReady = car.ready
+    .then(compile)
+    .then(invalidate)
+    .catch((error) => console.warn('[scène 3D] voiture non chargée', error));
+
+  /* Premier virage vu : celui de l'adresse, sinon le premier du tour. Son clip part après la voiture. */
+  const first = Math.max(0, projects.findIndex(({ slug }) => window.location.hash.endsWith(slug)));
+  const loadFirst = async () => {
+    await car.ready.catch(() => undefined);
+    if (!canPreloadMedia()) return;
+    const { dress, warm } = stations[first];
+    await Promise.race([Promise.all([dress(), stillPage() ? null : warm()]), wait(FIRST_CLIP_WAIT)]);
+  };
+  /** S'il reste du temps derrière les feux, le circuit du hot lap se construit là, où sa pause ne se voit pas. */
+  const prepareRace = async () => {
+    await breathe();
+    if (behindLights() && canPreloadMedia() && performance.now() < RACE_DEADLINE) race.prepare();
+  };
+  const settled = Promise.all([carReady, loadFirst()])
+    .then(prepareRace)
+    .catch((error) => console.warn('[scène 3D] préparation du hot lap', error));
 
   // Contexte WebGL perdu : la scène sera reconstruite à la prochaine visite de l'accueil.
   canvas.addEventListener('webglcontextlost', () => {
@@ -445,7 +495,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     veil = curtain;
     pinLayer = find('[data-stage="pins"]');
     pins = Array.from(pinLayer.children) as HTMLElement[];
-    calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    calm = stillPage();
     picked = 0;
     peeked = -1;
     peekLevel = 0;
@@ -626,6 +676,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     };
     const tick = (now: number) => {
       request = window.requestAnimationFrame(tick);
+      // Derrière les feux, une image suffit : le processeur reste libre pour le chargement.
+      if (drawnKey && behindLights()) {
+        last = 0;
+        return;
+      }
       watchPace(now);
       const elapsed = last ? (now - last) / 1000 : 0;
       const dt = Math.min(elapsed, 0.1);
@@ -693,14 +748,16 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     draw(momentAt(position), 0, 0);
     request = window.requestAnimationFrame(tick);
 
-    /** Au calme : images des virages, puis circuit du hot lap sur ordinateur, sans gêner le défilement. */
+    /** Au calme : images et clips des virages, puis circuit du hot lap sur ordinateur, sans gêner le défilement. */
     const prefetch = async () => {
       if (!canPreloadMedia()) return;
-      await wait(1500);
+      await settled;
       for (const station of stations) {
         await whenIdle();
         if (signal.aborted) return;
         await station.dress();
+        // Sur mobile, les clips se chargent un par un pendant la visite (voir `draw`), pour ménager le forfait.
+        if (!lite && !calm) await Promise.race([station.warm(), wait(CLIP_TURN)]);
       }
       if (lite) return;
       await wait(1200);
@@ -737,7 +794,10 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     };
   };
 
-  return { attach };
+  await compile();
+  await breathe();
+
+  return { attach, settled };
 }
 
 function loadTvFont(): Promise<unknown> {

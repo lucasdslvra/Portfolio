@@ -35,6 +35,10 @@ test.describe('Feux de départ', () => {
     await page.goto('/');
     await page.waitForFunction(() => document.documentElement.getAttribute('data-intro') === 'go');
     await expect(page.locator('[data-state]').first()).toHaveAttribute('data-state', 'ready', { timeout: 100 });
+
+    // La voiture est arrivée et le premier clip se charge déjà.
+    const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map(({ name }) => new URL(name).pathname));
+    expect(loaded).toEqual(expect.arrayContaining([expect.stringMatching(/^\/3d\/car.*\.bin$/), expect.stringMatching(/^\/clips\/01-/)]));
   });
 
   test('un clic passe l’intro', async ({ page }) => {

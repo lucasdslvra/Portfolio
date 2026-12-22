@@ -164,6 +164,12 @@ export function buildStation(
   /** Hauteur de l'écran et des captures, de 0 (sous terre) à 1. */
   const raised = { screen: 0, cards: 0 };
 
+  const loadVideo = () => {
+    if (video.preload !== 'none') return;
+    video.preload = 'auto';
+    video.load();
+  };
+
   const dress = () => {
     dressed ??= Promise.allSettled([
       ...(project.poster ? [show(project.poster, picture, false).then((texture) => (poster = texture))] : []),
@@ -193,13 +199,18 @@ export function buildStation(
     toWorld: (x: number, y: number, z: number) => group.localToWorld(new THREE.Vector3(x, y, z)),
     /** Charge les images du virage (une seule fois). */
     dress,
+    /** Lance le chargement du clip (une seule fois). */
+    loadVideo,
+    /** Charge le clip d'avance ; se résout quand il peut être lu. */
+    warm(): Promise<void> {
+      loadVideo();
+      if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return Promise.resolve();
+      return new Promise((resolve) => video.addEventListener('canplay', () => resolve(), { once: true }));
+    },
     /** Fait avancer le replay ; `on` : l'écran est à l'antenne, `still` : animations réduites. */
     play(on: boolean, still: boolean, dt: number, now: number) {
       if (on && !still) {
-        if (video.preload === 'none') {
-          video.preload = 'auto';
-          video.load();
-        }
+        loadVideo();
         if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
           if (video.paused) video.play().catch(() => undefined);
           clock = video.currentTime;
