@@ -32,12 +32,13 @@ export function LapPlayer({ media, projectCount }: Props) {
       aria-label="Replay du tour"
       hidden
     >
-      <button type="button" className={styles.inset} data-lap="inset" aria-label="Agrandir la vue embarquée">
+      <div className={styles.inset}>
         <video data-lap="film" muted playsInline preload="none" poster={media.poster} disablePictureInPicture tabIndex={-1}>
           {media.clipWebm && <source src={media.clipWebm} type="video/webm" />}
           <source src={media.clip} type="video/mp4" />
         </video>
-      </button>
+        <button type="button" data-lap="inset" aria-label="Agrandir la vue embarquée" />
+      </div>
 
       <div className={styles.badge}>
         <span className={styles.live}>Onboard</span>
