@@ -12,7 +12,7 @@ import { clamp, ease, hump, mix } from './math';
 import { addModelTrees, buildModel, freezeModel } from './model';
 import { createRace } from './race';
 import { createRoam } from './roam';
-import { buildStation } from './stations';
+import { buildStation, type Airing } from './stations';
 import { buildTrack, M } from './track';
 import type { Decor, Quality, SceneData, SceneProject } from './types';
 
@@ -340,28 +340,34 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     /* Écran à l'antenne : celui du virage, celui survolé sur l'accueil, ou le prochain à l'approche. */
     let live = -1;
     if (isStation) live = section - 1;
-    else if (section === 0 && peekLevel > 0) live = shown;
-    const next = travel > 0.5 && section < count ? section : live;
-    stations.forEach((station, i) => station.play(i === live || i === next, calm, dt, time * 1000));
+    else if (section === 0 && (peekLevel > 0 || diving)) live = shown;
+    const next = section < count ? section : -1;
+    const settledIn = travel === 0 && !trip;
+    stations.forEach((station, i) => {
+      let airing: Airing = 'off';
+      if (i === live) airing = settledIn ? 'loop' : 'once';
+      else if (i === next) airing = travel > 0.5 ? 'once' : 'ready';
+      station.play(airing, calm, dt, time * 1000);
+    });
 
     // Le clip du virage suivant se charge pendant qu'on regarde celui-ci.
     if (isStation && section < count && !calm && canPreloadMedia()) stations[section].loadVideo();
 
-    /* Voiture : elle rejoue le virage à l'écran, puis prend la route avec le défilement. */
-    let distance = mix(from, to, eased);
+    /*
+     * Voiture : elle rejoue le virage à l'écran, puis prend la route avec le défilement. Elle vise
+     * l'endroit où en est déjà la vidéo du virage suivant : rien à rattraper en arrivant.
+     */
+    const arrival = next >= 0 && !calm ? stations[next].frame().distance : to;
+    let distance = mix(from, arrival, eased);
     let free: number | null = null;
-    if (section === 0) free = calm ? TRACK_LENGTH_M - 40 : diving && !roam.isRushing() ? stations[shown].frame().distance : roam.distance();
-    else if (live >= 0) free = calm ? from : stations[live].frame().distance;
-    if (free !== null) {
-      let target = distance;
-      if (section === 0) {
-        target = mix(TELEMETRY_LINE_OFFSET_M - 6, to, eased);
-        if (free > TRACK_LENGTH_M / 2) free -= TRACK_LENGTH_M;
-      }
-      distance = mix(free, target, ease(travel / 0.16));
-    }
-    if (travel > 0 && section < count) {
-      distance = mix(distance, stations[section].frame().distance, ease((travel - 0.9) / 0.1));
+    if (section === 0) {
+      free = calm ? TRACK_LENGTH_M - 40 : diving && !roam.isRushing() ? stations[shown].frame().distance : roam.distance();
+      // Déjà passée au-delà du premier virage, elle finit son tour pour le rejoindre, sans faire demi-tour.
+      if (free > projects[0].to) free -= TRACK_LENGTH_M;
+      distance = mix(free, arrival, ease(travel / 0.16));
+    } else if (live >= 0) {
+      free = calm ? from : stations[live].frame().distance;
+      distance = mix(free, arrival, eased);
     }
     let scale = section ? 0.1 : mix(0.17, 0.1, ease(travel / 0.4));
     let landed = 1;
@@ -389,13 +395,13 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       shot = blendShots(shot, close, ease(peekLevel));
     }
     if (travel > 0 && section < FINISH) {
-      const arrival = planShot(section + 1, 0, time);
+      const landing = planShot(section + 1, 0, time);
       if (section === count || section === TOUR) {
-        shot = blendShots(shot, arrival, eased);
+        shot = blendShots(shot, landing, eased);
       } else {
         const far = Math.abs(to - from) / TRACK_LENGTH_M;
         const chase = chaseShot(distance, 2.6 + hump(travel) * far * 7, 1 + hump(travel) * (0.4 + far * 8));
-        shot = blendShots(blendShots(shot, chase, ease(travel / 0.42)), arrival, ease((travel - 0.6) / 0.4));
+        shot = blendShots(blendShots(shot, chase, ease(travel / 0.42)), landing, ease((travel - 0.6) / 0.4));
       }
     }
     if (trip) {
@@ -690,6 +696,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       }
       slowTime = slowFrames = 0;
     };
+    /** Le visiteur a quitté la carte de l'accueil. */
+    let away = true;
     /** Accueil : la voiture tourne et met en avant le projet du virage, ou file à celui qu'on survole. */
     const advanceHome = (dt: number, elapsed: number) => {
       const wanted = position < 0.1 ? peeked : -1;
@@ -700,7 +708,17 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       }
       if (wanted >= 0 && !diving) roam.rushTo(wanted);
       // Temps réel : sur une machine lente, la voiture ne roule pas au ralenti.
-      if (position < 1) roam.advance(Math.min(elapsed, 0.5));
+      // Dès qu'on quitte l'accueil, c'est le défilement qui la conduit.
+      const { section, travel } = momentAt(position);
+      const leaving = section > 0 || travel > 0;
+      if (!leaving) roam.advance(Math.min(elapsed, 0.5));
+      else if (!away) {
+        // Si elle est déjà dans le premier virage, le clip la prend où elle est ; sinon il part du début.
+        const { from, to } = projects[0];
+        const at = roam.distance();
+        stations[0].cue(lap.timeAt(at >= from && at <= to ? at : from));
+      }
+      away = leaving;
       // D'un projet à l'autre, la caméra repasse par la carte.
       if (shown !== wanted && peekLevel === 0) shown = wanted;
       const dive = wanted >= 0 && shown === wanted && roam.arrivesIn() < DIVE_AHEAD;
@@ -711,8 +729,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         else if (!roam.isRushing()) roam.settle(station.time());
       }
       diving = dive;
-      const leaving = wanted >= 0 && shown !== wanted;
-      peekLevel = clamp(peekLevel + (dive ? dt / 0.9 : -dt / (leaving ? 0.45 : 0.7)));
+      const switching = wanted >= 0 && shown !== wanted;
+      peekLevel = clamp(peekLevel + (dive ? dt / 0.9 : -dt / (switching ? 0.45 : 0.7)));
 
       if (wanted >= 0 || position >= 0.1 || roam.isRushing()) return;
       const corner = roam.corner();
