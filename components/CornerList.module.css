@@ -24,7 +24,8 @@
 }
 
 .row:hover,
-.row:focus-visible {
+.row:focus-visible,
+.row[data-selected='true'] {
   background: var(--hover);
   color: var(--ink);
 }

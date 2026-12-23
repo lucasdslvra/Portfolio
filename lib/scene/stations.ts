@@ -196,6 +196,14 @@ export function buildStation(
     }),
     /** Télémétrie de l'instant affiché à l'écran. */
     frame: () => frame,
+    /** Chrono du tour à cet instant (s). */
+    time: () => lapStart + clock,
+    /** Cale le replay sur un chrono du tour. */
+    cue(lapTime: number) {
+      clock = Math.max(0, lapTime - lapStart);
+      video.currentTime = clock;
+      frame = lap.at(lapStart + clock);
+    },
     toWorld: (x: number, y: number, z: number) => group.localToWorld(new THREE.Vector3(x, y, z)),
     /** Charge les images du virage (une seule fois). */
     dress,
