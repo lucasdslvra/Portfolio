@@ -22,6 +22,18 @@ const CARDS: { position: [number, number, number]; turn: number }[] = [
   { position: [5.5, 0.55, 1.1], turn: -0.2 },
   { position: [7.9, 1.75, -0.9], turn: -0.3 },
 ];
+/** Retour en arrière de la vidéo pris pour une reprise du clip au début, pas pour un calage (s). */
+const REPLAY_GAP = 1;
+
+/**
+ * Ce que fait l'écran d'un virage :
+ * - off   : personne ne le regarde, le clip revient au début une fois l'écran rentré ;
+ * - ready : le clip attend, sur l'image où il est ;
+ * - once  : le clip joue et s'arrête sur sa dernière image, pour que la voiture en route ne revienne pas au début ;
+ * - loop  : le clip tourne en boucle.
+ */
+export type Airing = 'off' | 'ready' | 'once' | 'loop';
+
 /** L'habillage TV n'est redessiné que 15 fois par seconde. */
 const OVERLAY_INTERVAL = 66;
 
@@ -154,11 +166,15 @@ export function buildStation(
 
   const video = createVideo(project);
   const lapStart = lap.timeAt(project.from);
+  /** Durée du virage dans le tour (s) : celle du clip, connue avant qu'il soit chargé. */
+  const span = lap.timeAt(project.to) - lapStart;
   const paint = overlayPainter(canvas, project, track, record);
   let poster: THREE.Texture | null = null;
   let film: THREE.VideoTexture | null = null;
   let dressed: Promise<unknown> | null = null;
   let clock = 0;
+  /** La vidéo a pris le relais du chrono estimé pendant son chargement. */
+  let rolling = false;
   let painted = 0;
   let frame = lap.at(lapStart);
   /** Hauteur de l'écran et des captures, de 0 (sous terre) à 1. */
@@ -168,6 +184,27 @@ export function buildStation(
     if (video.preload !== 'none') return;
     video.preload = 'auto';
     video.load();
+  };
+
+  /** Avance le chrono du clip : celui de la vidéo dès qu'elle est là, sinon une estimation. */
+  const advance = (looping: boolean, dt: number) => {
+    loadVideo();
+    if (!rolling) {
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        clock = looping ? (clock + dt) % span : Math.min(clock + dt, span);
+        return;
+      }
+      // La vidéo démarre où en est déjà la voiture, au lieu de la ramener au début du virage.
+      rolling = true;
+      if (clock > 0) video.currentTime = Math.min(clock, video.duration - 0.1);
+    }
+    const ended = video.ended;
+    video.loop = looping;
+    if (ended && looping) video.currentTime = 0;
+    if (video.paused && (looping || !ended)) video.play().catch(() => undefined);
+    // Une vidéo qui se cale peut rendre une image un peu ancienne : la voiture l'attend, sans reculer.
+    const { currentTime } = video;
+    if (currentTime > clock || clock - currentTime > REPLAY_GAP) clock = currentTime;
   };
 
   const dress = () => {
@@ -215,18 +252,17 @@ export function buildStation(
       if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return Promise.resolve();
       return new Promise((resolve) => video.addEventListener('canplay', () => resolve(), { once: true }));
     },
-    /** Fait avancer le replay ; `on` : l'écran est à l'antenne, `still` : animations réduites. */
-    play(on: boolean, still: boolean, dt: number, now: number) {
+    /** Fait avancer le replay ; `still` : animations réduites. */
+    play(airing: Airing, still: boolean, dt: number, now: number) {
+      const on = airing === 'once' || airing === 'loop';
       if (on && !still) {
-        loadVideo();
-        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-          if (video.paused) video.play().catch(() => undefined);
-          clock = video.currentTime;
-        } else {
-          clock = (clock + dt) % 7;
+        advance(airing === 'loop', dt);
+      } else {
+        if (!video.paused) video.pause();
+        if (airing === 'off' && clock > 0 && !raised.screen) {
+          clock = 0;
+          video.currentTime = 0;
         }
-      } else if (!video.paused) {
-        video.pause();
       }
       const time = lapStart + (still ? 0 : clock);
       frame = lap.at(time);
