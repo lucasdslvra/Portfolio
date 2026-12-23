@@ -18,5 +18,5 @@ export const CORNER_STAGE: Record<CornerId, { apex: number; out: Pt }> = {
   imola: { apex: 3230, out: [-0.6, -0.8] },
   'chateau-deau': { apex: 3561.7, out: [-0.72, 0.7] },
   lycee: { apex: 4214.6, out: [-0.6, -0.8] },
-  'complexe-lycee': { apex: 4314.6, out: [0.3, -0.95] },
+  'complexe-lycee': { apex: 4314.6, out: [-0.35, -0.94] },
 };

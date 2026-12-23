@@ -29,6 +29,8 @@ export type ProjectSummary = {
   href: string;
   title: string;
   date: string;
+  /** « Depuis mars 2024 » : remplace la date complète dans le détail. */
+  dateLabel?: string;
   category: Category;
   categoryLabel: string;
   short: string;

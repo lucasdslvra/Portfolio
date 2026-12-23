@@ -38,7 +38,7 @@ export function ReaderHeader({ project, titleId }: { project: ProjectSummary; ti
             <MetaList
               compact
               items={[
-                { label: 'Date', value: formatDate(project.date) },
+                { label: 'Date', value: project.dateLabel ?? formatDate(project.date) },
                 { label: 'Type', value: project.categoryLabel },
                 { label: 'Statut', value: project.status },
                 { label: 'Stack', value: project.stack.join(', ') },
