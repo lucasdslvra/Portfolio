@@ -11,6 +11,7 @@ import { createLapPlayer, type LapPlayer } from './lapPlayer';
 import { clamp, ease, hump, mix } from './math';
 import { addModelTrees, buildModel, freezeModel } from './model';
 import { createRace } from './race';
+import { createRoam } from './roam';
 import { buildStation } from './stations';
 import { buildTrack, M } from './track';
 import type { Decor, Quality, SceneData, SceneProject } from './types';
@@ -24,14 +25,14 @@ const SLOW_FRAME = 22;
 
 type Attachment = {
   root: HTMLElement;
-  /** Le pointeur est passé sur la pastille d'un projet. */
+  /** Projet à mettre en avant : la voiture entre dans son virage, ou le pointeur est sur sa pastille. */
   onPick: (index: number) => void;
   /** Le contexte WebGL est perdu : la page continue sans la 3D. */
   onLost: () => void;
 };
 
 export type StageHandle = {
-  /** Lève l'écran d'un projet depuis l'accueil (survol de la liste) ; −1 pour le ranger. */
+  /** Survol de la liste de l'accueil : la voiture file au virage du projet, où l'écran se lève ; −1 pour le ranger. */
   peek: (index: number) => void;
   /** Projet mis en avant sur la carte de l'accueil. */
   select: (index: number) => void;
@@ -53,6 +54,8 @@ type Trip = {
 
 type Moment = { section: number; travel: number; plan: number };
 
+/** La caméra plonge vers le virage survolé quand la voiture en est à ce temps (s). */
+const DIVE_AHEAD = 0.4;
 /** Attente la plus longue du premier clip une fois la voiture prête (ms). */
 const FIRST_CLIP_WAIT = 1500;
 /** Passé ce délai depuis l'arrivée sur la page, le circuit du hot lap attend un moment calme (ms). */
@@ -166,6 +169,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   /** Position de la voiture (m) à chaque étape. */
   const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M - 6];
 
+  const roam = createRoam(lap, projects.map(({ from, to }, i) => ({ from, to, apex: stations[i].apex })));
+
   /* ——— État lié à la page affichée ——— */
   let width = 0;
   let height = 0;
@@ -175,8 +180,17 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   let areas: Rect[] = [];
   let calm = false;
   let picked = 0;
+  /** Projet survolé dans la liste. */
   let peeked = -1;
+  /** Projet dont l'écran se lève sur l'accueil ; il ne change qu'une fois la caméra revenue sur la carte. */
+  let shown = -1;
+  /** La caméra est sur l'écran levé, ou en route vers lui. */
+  let diving = false;
   let peekLevel = 0;
+  /** Projet dont le pointeur survole la pastille. */
+  let pinned = -1;
+  /** Dernier virage de projet où la voiture est passée. */
+  let passed = -1;
   let trip: Trip | null = null;
   let lastShot: Shot | null = null;
   let lastCar = { distance: 0, scale: 0.1 };
@@ -316,9 +330,6 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     }
   };
 
-  /** Voiture de l'accueil : elle tourne en continu, au rythme de la télémétrie. */
-  const cruise = (time: number) => lap.at((time + 97) % lap.duration);
-
   /** Dessine un instant de la page. */
   const draw = ({ section, travel, plan }: Moment, time: number, dt: number) => {
     const eased = ease(travel);
@@ -329,7 +340,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     /* Écran à l'antenne : celui du virage, celui survolé sur l'accueil, ou le prochain à l'approche. */
     let live = -1;
     if (isStation) live = section - 1;
-    else if (section === 0 && peekLevel > 0.02) live = peeked;
+    else if (section === 0 && peekLevel > 0) live = shown;
     const next = travel > 0.5 && section < count ? section : live;
     stations.forEach((station, i) => station.play(i === live || i === next, calm, dt, time * 1000));
 
@@ -339,7 +350,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     /* Voiture : elle rejoue le virage à l'écran, puis prend la route avec le défilement. */
     let distance = mix(from, to, eased);
     let free: number | null = null;
-    if (section === 0) free = calm ? TRACK_LENGTH_M - 40 : cruise(time).distance;
+    if (section === 0) free = calm ? TRACK_LENGTH_M - 40 : diving && !roam.isRushing() ? stations[shown].frame().distance : roam.distance();
     else if (live >= 0) free = calm ? from : stations[live].frame().distance;
     if (free !== null) {
       let target = distance;
@@ -348,7 +359,6 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         if (free > TRACK_LENGTH_M / 2) free -= TRACK_LENGTH_M;
       }
       distance = mix(free, target, ease(travel / 0.16));
-      if (section === 0 && live >= 0 && peekLevel > 0.5) distance = stations[live].frame().distance;
     }
     if (travel > 0 && section < count) {
       distance = mix(distance, stations[section].frame().distance, ease((travel - 0.9) / 0.1));
@@ -365,13 +375,13 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     car.marker.scale.setScalar(clamp((scale - 0.125) / 0.02) * (1 - clamp(peekLevel * 3)));
     car.marker.rotation.y = time * 1.5;
     drive(distance, scale);
-    const replay = section && live >= 0 ? stations[live].frame() : cruise(time);
-    car.brake(free !== null && travel === 0 && replay.brake > BRAKING);
+    const braking = live >= 0 && (section || diving) ? stations[live].frame().brake > BRAKING : roam.isBraking();
+    car.brake(free !== null && travel === 0 && braking);
 
     /* Caméra. */
     let shot = planShot(section, plan, time);
-    if (section === 0 && peekLevel > 0 && peeked >= 0) {
-      const station = stations[peeked];
+    if (section === 0 && peekLevel > 0 && shown >= 0) {
+      const station = stations[shown];
       const close = frameShot(
         { width, height },
         { target: station.toWorld(0, 1.45, 1.5), azimuth: station.group.rotation.y + 0.08, elevation: 0.3, width: 5.7, height: 4.8, area: areas[0] },
@@ -404,7 +414,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       else if (i === section && section < count) present = clamp((travel - 0.45) / 0.4);
       const faded = current ? clamp((plan - 0.45) / 0.25) : 0;
       let screen = Math.min(present, 1 - faded);
-      if (section === 0 && i === peeked) screen = Math.max(screen, clamp(peekLevel * 1.6));
+      if (section === 0 && i === shown) screen = Math.max(screen, clamp(peekLevel * 1.6));
       let cards = current ? Math.min(clamp((plan - 0.3) / 0.35), 1 - ease((travel - 0.2) / 0.3)) : 0;
       if (trip) {
         const leaving = 1 - clamp(trip.progress * 2.4);
@@ -501,7 +511,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     pins = Array.from(pinLayer.children) as HTMLElement[];
     calm = stillPage();
     picked = 0;
-    peeked = -1;
+    peeked = shown = pinned = passed = -1;
+    diving = false;
     peekLevel = 0;
     trip = null;
     host.append(canvas);
@@ -679,6 +690,38 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       }
       slowTime = slowFrames = 0;
     };
+    /** Accueil : la voiture tourne et met en avant le projet du virage, ou file à celui qu'on survole. */
+    const advanceHome = (dt: number, elapsed: number) => {
+      const wanted = position < 0.1 ? peeked : -1;
+      if (calm) {
+        shown = wanted;
+        peekLevel = Number(wanted >= 0);
+        return;
+      }
+      if (wanted >= 0 && !diving) roam.rushTo(wanted);
+      // Temps réel : sur une machine lente, la voiture ne roule pas au ralenti.
+      if (position < 1) roam.advance(Math.min(elapsed, 0.5));
+      // D'un projet à l'autre, la caméra repasse par la carte.
+      if (shown !== wanted && peekLevel === 0) shown = wanted;
+      const dive = wanted >= 0 && shown === wanted && roam.arrivesIn() < DIVE_AHEAD;
+      if (dive) {
+        const station = stations[shown];
+        if (!diving) station.cue(roam.isRushing() ? roam.entryTime(shown) - roam.arrivesIn() : roam.time());
+        // Une fois arrivée, la voiture suit l'image de l'écran.
+        else if (!roam.isRushing()) roam.settle(station.time());
+      }
+      diving = dive;
+      const leaving = wanted >= 0 && shown !== wanted;
+      peekLevel = clamp(peekLevel + (dive ? dt / 0.9 : -dt / (leaving ? 0.45 : 0.7)));
+
+      if (wanted >= 0 || position >= 0.1 || roam.isRushing()) return;
+      const corner = roam.corner();
+      if (corner >= 0) passed = corner;
+      const focus = pinned >= 0 ? pinned : passed;
+      if (focus < 0 || focus === picked) return;
+      picked = focus;
+      onPick(focus);
+    };
     const tick = (now: number) => {
       request = window.requestAnimationFrame(tick);
       // Derrière les feux, une image suffit : le processeur reste libre pour le chargement.
@@ -715,8 +758,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       if (!calm && !trip && Math.abs(goal - position) > JUMP) trip = takeOff(1.5);
       if (!trip?.waiting) position = calm || trip ? goal : mix(position, goal, 1 - Math.exp(-dt * 7));
       if (Math.abs(goal - position) < 1e-4) position = goal;
-      if (calm) peekLevel = Number(peeked >= 0 && position < 0.1);
-      else peekLevel = clamp(peekLevel + (peeked >= 0 && position < 0.1 ? dt / 0.9 : -dt / 0.7));
+      advanceHome(dt, elapsed);
 
       let moment = momentAt(position);
       if (calm) {
@@ -745,7 +787,17 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       },
       { signal },
     );
-    pins.forEach((pin, i) => pin.addEventListener('pointerenter', () => onPick(i), { signal }));
+    pins.forEach((pin, i) => {
+      pin.addEventListener(
+        'pointerenter',
+        () => {
+          pinned = i;
+          onPick(i);
+        },
+        { signal },
+      );
+      pin.addEventListener('pointerleave', () => (pinned = -1), { signal });
+    });
     canvas.addEventListener('webglcontextlost', onLost, { signal });
 
     layout();
@@ -778,6 +830,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     return {
       peek(index) {
         peeked = index;
+        if (index < 0 || calm) return;
+        void stations[index].dress();
       },
       select(index) {
         picked = index;

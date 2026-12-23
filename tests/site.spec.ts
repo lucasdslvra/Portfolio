@@ -67,6 +67,23 @@ test.describe('Accueil', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'Lactiscan' })).toBeInViewport();
   });
 
+  test('la voiture file au projet survolé, puis le projet mis en avant suit la voiture', async ({ page }) => {
+    // Petite fenêtre pour aller plus vite sans carte graphique, mais assez haute pour voir la liste sans défiler.
+    await page.setViewportSize({ width: 860, height: 700 });
+    await openHome(page);
+    const rows = page.locator(`${cornerList} a`);
+    const stage = rows.filter({ hasText: 'Stage Agence Élixir' });
+    const linux = rows.filter({ hasText: 'Custom Linux' });
+    await expect(rows.first()).toHaveAttribute('data-selected', 'true');
+
+    await stage.hover();
+    await expect(stage).toHaveAttribute('data-selected', 'true');
+    await page.mouse.move(700, 200);
+    // La voiture repart du Lycée : quelques secondes plus tard, elle entre dans le virage suivant.
+    await expect(linux).toHaveAttribute('data-selected', 'true', { timeout: 25_000 });
+    await expect(stage).toHaveAttribute('data-selected', 'false');
+  });
+
   test('Contact et le nom font voyager la caméra sans quitter la page', async ({ page }) => {
     await openHome(page);
     const header = page.locator('header');
