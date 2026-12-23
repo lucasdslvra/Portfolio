@@ -52,7 +52,7 @@ test.describe('Accueil', () => {
   test('la liste des virages se parcourt au clavier et mène au projet', async ({ page }) => {
     await openHome(page);
     const rows = page.locator(`${cornerList} a`);
-    await expect(rows).toHaveCount(7);
+    await expect(rows).toHaveCount(8);
 
     await rows.first().focus();
     await page.keyboard.press('Tab');
@@ -65,6 +65,25 @@ test.describe('Accueil', () => {
     await expect(page).toHaveURL(/\/#lactiscan$/);
     await expect(page.locator('#lactiscan')).toBeFocused();
     await expect(page.getByRole('heading', { level: 2, name: 'Lactiscan' })).toBeInViewport();
+  });
+
+  test('la voiture file au projet survolé, puis le projet mis en avant suit la voiture', async ({ page }) => {
+    // Petite fenêtre pour aller plus vite sans carte graphique, mais assez haute pour voir la liste sans défiler.
+    await page.setViewportSize({ width: 860, height: 700 });
+    await openHome(page);
+    const rows = page.locator(`${cornerList} a`);
+    const stage = rows.filter({ hasText: 'Stage Agence Élixir' });
+    const linux = rows.filter({ hasText: 'Custom Linux' });
+    await expect(rows.first()).toHaveAttribute('data-selected', 'true');
+
+    await stage.hover();
+    await expect(stage).toHaveAttribute('data-selected', 'true');
+    await page.mouse.move(700, 200);
+    // Quelques pixels de défilement ne l'arrêtent pas : le visiteur est toujours sur la carte.
+    await page.evaluate(() => window.scrollTo(0, 5));
+    // La voiture repart du Lycée : quelques secondes plus tard, elle entre dans le virage suivant.
+    await expect(linux).toHaveAttribute('data-selected', 'true', { timeout: 25_000 });
+    await expect(stage).toHaveAttribute('data-selected', 'false');
   });
 
   test('Contact et le nom font voyager la caméra sans quitter la page', async ({ page }) => {
@@ -235,7 +254,7 @@ test.describe('sans WebGL', () => {
     });
     await page.goto('/');
     await expect(page.locator('[data-state="flat"]')).toHaveCount(1);
-    await expect(page.getByRole('link', { name: /^Lire le projet/ })).toHaveCount(6);
+    await expect(page.getByRole('link', { name: /^Lire le projet/ })).toHaveCount(7);
     await expect(page.getByRole('button', { name: 'Lancer un hot lap' }).first()).toBeHidden();
   });
 });
@@ -285,8 +304,8 @@ test.describe('Détail d’un projet', () => {
 
   test('le dernier projet mène au contact', async ({ page }) => {
     await openHome(page);
-    await page.getByRole('link', { name: 'Lire le projet Stage Agence Élixir' }).click();
-    const reader = page.getByRole('dialog', { name: 'Stage Agence Élixir' });
+    await page.getByRole('link', { name: 'Lire le projet Custom Linux' }).click();
+    const reader = page.getByRole('dialog', { name: 'Custom Linux' });
     await reader.getByRole('link', { name: /Me contacter/ }).click();
     await expect(reader).toBeHidden();
     await expect(page).toHaveURL(/\/#contact$/);

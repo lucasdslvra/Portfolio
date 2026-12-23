@@ -29,6 +29,7 @@ function toDetail(doc: Project, corner: Corner, position: number): ProjectDetail
     href: `#${readerId(doc.slug)}`,
     title: doc.title,
     date: doc.date,
+    dateLabel: doc.dateLabel,
     category: doc.category,
     categoryLabel: doc.categoryLabel,
     short: doc.short,
