@@ -170,6 +170,8 @@ export const Project = defineDocumentType(() => ({
 		published: { type: "boolean", default: true },
 		title: { type: "string", required: true },
 		date: { type: "date", required: true },
+		// Remplace la date complète dans le détail du projet, quand le jour n'a pas de sens.
+		dateLabel: { type: "string" },
 		corner: { type: "enum", options: CORNERS.map((c) => c.id), required: true },
 		category: { type: "enum", options: ["perso", "equipe", "stage"], required: true },
 		categoryLabel: { type: "string", required: true },

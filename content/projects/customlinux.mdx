@@ -1,0 +1,128 @@
+---
+title: Custom Linux
+date: "2024-03-01"
+dateLabel: Depuis mars 2024
+corner: complexe-lycee
+category: perso
+categoryLabel: "Projet perso"
+short: "Mon Fedora personnalisé : un thème GNOME et seize extensions."
+description: "Personnalisation complète de mon poste Fedora : un thème GNOME inspiré de macOS et seize extensions pour GNOME Shell, de la Dynamic Island à la gestion des écrans, avec les scripts pour tout installer et tout retirer."
+stack: ["JavaScript (GJS)", "GNOME Shell", "SCSS", "Bash", "Python"]
+status: Code source public
+links:
+  code: https://github.com/lucasdslvra/custom-linux
+cover: /images/customLinux/theme.png
+shots: [/images/customLinux/theme.png, /images/customLinux/dynamic-island.png]
+published: true
+# Vue embarquée (clips encodés par npm run clips:encode, télémétrie par npm run telemetry:split)
+onboard:
+  clip: /clips/16-complexe-lycee.mp4
+  clipWebm: /clips/16-complexe-lycee.webm
+  poster: /clips/16-complexe-lycee.jpg
+  telemetry: /clips/16-complexe-lycee.json
+  # record: "0:00.000"   # ton record perso sur le virage ; absent → [ton temps]
+---
+
+## Introduction
+
+Mon PC tourne sous Fedora, avec le bureau GNOME. J’ai commencé à le personnaliser en **mars 2024**, sans publier ce travail. Depuis décembre 2026, il est rangé dans un dépôt public.
+
+**Custom Linux** réunit un thème, **Cupertino**, et **seize extensions** pour GNOME Shell. Le thème change l’apparence du bureau. Les extensions ajoutent ce qui me manquait au quotidien : gérer mes écrans, arrêter un serveur local oublié, copier le texte d’une image.
+
+Les captures de cette page utilisent des données fictives.
+
+![Le thème Cupertino, en sombre et en clair](/images/customLinux/theme.png)
+
+---
+
+## 1. Un thème écrit de zéro
+
+Cupertino reprend le style de macOS Tahoe : verre flouté, fenêtres arrondies, boutons rouge, jaune et vert. Il est écrit en **SCSS** et en CSS, par-dessus le style par défaut de GNOME. Les icônes et les curseurs viennent du pack libre MacTahoe.
+
+Un bureau Linux mélange plusieurs générations d’applis, et chacune se règle à sa façon : la barre et les menus de GNOME Shell, les applis GTK 4, les plus anciennes en GTK 3, puis celles installées avec Flatpak. Un script installe l’ensemble, un autre remet le bureau comme il était avant.
+
+---
+
+## 2. Un flou qui ménage la batterie
+
+Un thème seul ne peut pas flouter ce qui se trouve derrière un menu. L’extension Cupertino s’en charge, sans jamais recalculer le flou en continu :
+
+- la barre, le dock et la vue d’ensemble montrent le fond d’écran, flouté **une seule fois** puis gardé en mémoire
+- un menu montre ce qu’il y avait derrière lui à son ouverture, et l’image est libérée à sa fermeture
+
+J’ai mesuré le temps de calcul d’une image sans carte graphique, avec une fenêtre qui bouge sans arrêt :
+
+| Flou | Temps par image |
+| --- | --- |
+| Aucun | 8,2 ms |
+| **Cupertino** | 7,9 ms, soit pareil à la marge d’erreur près |
+| Blur my Shell 78 | 21,1 ms |
+| Blur my Shell 78, avec le flou des applis | 55,2 ms |
+
+En contrepartie, l’image derrière un menu ouvert reste figée, même si une vidéo joue dessous.
+
+---
+
+## 3. Des boutons repérés à l’image
+
+Certaines applis, comme Firefox, dessinent elles-mêmes leurs boutons de fenêtre et ignorent le thème. Tenir une liste d’applis à jour aurait été sans fin. L’extension regarde donc le coin de la fenêtre et y cherche **une croix, un trait et un carré alignés**, puis peint les trois couleurs par-dessus.
+
+La même détection sert à une autre extension : en laissant la souris sur le bouton vert, on place la fenêtre en moitié, en tiers ou en quart d’écran.
+
+![Le menu de placement, sous le bouton vert](/images/customLinux/fenetres-en-grille.png)
+
+---
+
+## 4. Une Dynamic Island autour de l’heure
+
+La pastille noire de l’iPhone, placée autour de l’heure. Elle montre la musique en cours, le volume, la charge et les minuteurs, puis disparaît quand il n’y a rien à dire. Un clic l’ouvre en grand.
+
+![La pastille dans ses différents états, puis ouverte](/images/customLinux/dynamic-island.png)
+
+Elle partage la barre avec d’autres icônes. Quand elles s’approchent, le titre se raccourcit puis s’efface, et il ne reste que la pochette et les ondes. Les minuteurs, eux, tiennent compte de la mise en veille : s’ils finissent pendant ce temps, ils sonnent au réveil du PC.
+
+---
+
+## 5. Des outils pour développer
+
+Plusieurs extensions m’évitent d’ouvrir un terminal ou un navigateur pour une simple vérification :
+
+- **GitHub** montre mes pull requests, les tests en échec et mes notifications
+- **Panneau dev** liste les serveurs locaux et les conteneurs Podman ou Docker, avec un bouton pour les arrêter
+- **Projets récents** ouvre un projet dans son éditeur, avec un terminal dans son dossier
+- **Capture** copie le texte d’une image avec Tesseract, sur le PC, sans rien envoyer sur Internet
+
+![Les panneaux GitHub, développement et projets récents](/images/customLinux/panneaux.png)
+
+---
+
+## 6. Parler au matériel
+
+Changer la disposition des écrans peut laisser devant une image noire. L’extension **Écrans et son** demande donc une confirmation quand le changement est risqué. Sans réponse au bout de **20 secondes**, l’ancienne disposition revient. C’est GNOME qui compte ce délai, donc le retour marche même si l’extension plante.
+
+Deux autres pilotent mon ThinkPad. L’une limite la charge de la batterie pour la ménager. L’autre fait clignoter le logo du capot **en morse**, avec le message de mon choix. Les deux passent par une règle polkit, qui autorise une commande précise sans redemander le mot de passe.
+
+![ThinkPad Morse : le menu et les réglages](/images/customLinux/thinkpad-morse.png)
+
+---
+
+## Technologies utilisées
+
+| Domaine | Technologie |
+| --- | --- |
+| **Extensions** | JavaScript (GJS), API de GNOME Shell, versions 49 à 51 |
+| **Thème** | SCSS et CSS, pour GNOME Shell, GTK 3 et GTK 4 |
+| **Installation** | Bash et Python |
+| **Système** | GSettings, polkit |
+| **Lecture de texte** | Tesseract |
+
+---
+
+## Conclusion
+
+Custom Linux tourne dès que j’ouvre ma session. Ce projet m’a permis de :
+
+- Développer pour un **environnement de bureau**, loin du web, avec des API qui changent d’une version de GNOME à l’autre.
+- **Mesurer avant d’optimiser**, avec un flou qui ne ralentit pas l’affichage.
+- Prévoir les cas où ça tourne mal : écran noir, mise en veille, retour en arrière.
+- Garder un ensemble **facile à reprendre**, avec un dossier et un guide par extension.
