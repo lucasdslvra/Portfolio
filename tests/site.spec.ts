@@ -79,6 +79,8 @@ test.describe('Accueil', () => {
     await stage.hover();
     await expect(stage).toHaveAttribute('data-selected', 'true');
     await page.mouse.move(700, 200);
+    // Quelques pixels de défilement ne l'arrêtent pas : le visiteur est toujours sur la carte.
+    await page.evaluate(() => window.scrollTo(0, 5));
     // La voiture repart du Lycée : quelques secondes plus tard, elle entre dans le virage suivant.
     await expect(linux).toHaveAttribute('data-selected', 'true', { timeout: 25_000 });
     await expect(stage).toHaveAttribute('data-selected', 'false');

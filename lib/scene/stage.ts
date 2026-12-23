@@ -54,6 +54,11 @@ type Trip = {
 
 type Moment = { section: number; travel: number; plan: number };
 
+/**
+ * Part du trajet vers le premier virage où la voiture de l'accueil roule encore toute seule : la section n'a pas
+ * de temps d'arrêt, donc un pixel de défilement ou un arrondi de mise en page suffit à entamer le trajet.
+ */
+const HOME_REST = 0.06;
 /** La caméra plonge vers le virage survolé quand la voiture en est à ce temps (s). */
 const DIVE_AHEAD = 0.4;
 /** Attente la plus longue du premier clip une fois la voiture prête (ms). */
@@ -342,7 +347,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     if (isStation) live = section - 1;
     else if (section === 0 && (peekLevel > 0 || diving)) live = shown;
     const next = section < count ? section : -1;
-    const settledIn = travel === 0 && !trip;
+    const resting = travel <= (section === 0 ? HOME_REST : 0);
+    const settledIn = resting && !trip;
     stations.forEach((station, i) => {
       let airing: Airing = 'off';
       if (i === live) airing = settledIn ? 'loop' : 'once';
@@ -364,7 +370,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       free = calm ? TRACK_LENGTH_M - 40 : diving && !roam.isRushing() ? stations[shown].frame().distance : roam.distance();
       // Déjà passée au-delà du premier virage, elle finit son tour pour le rejoindre, sans faire demi-tour.
       if (free > projects[0].to) free -= TRACK_LENGTH_M;
-      distance = mix(free, arrival, ease(travel / 0.16));
+      distance = mix(free, arrival, ease((travel - HOME_REST) / 0.14));
     } else if (live >= 0) {
       free = calm ? from : stations[live].frame().distance;
       distance = mix(free, arrival, eased);
@@ -382,7 +388,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     car.marker.rotation.y = time * 1.5;
     drive(distance, scale);
     const braking = live >= 0 && (section || diving) ? stations[live].frame().brake > BRAKING : roam.isBraking();
-    car.brake(free !== null && travel === 0 && braking);
+    car.brake(free !== null && resting && braking);
 
     /* Caméra. */
     let shot = planShot(section, plan, time);
@@ -710,7 +716,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       // Temps réel : sur une machine lente, la voiture ne roule pas au ralenti.
       // Dès qu'on quitte l'accueil, c'est le défilement qui la conduit.
       const { section, travel } = momentAt(position);
-      const leaving = section > 0 || travel > 0;
+      const leaving = section > 0 || travel > HOME_REST;
       if (!leaving) roam.advance(Math.min(elapsed, 0.5));
       else if (!away) {
         // Si elle est déjà dans le premier virage, le clip la prend où elle est ; sinon il part du début.
