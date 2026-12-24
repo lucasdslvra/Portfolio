@@ -416,9 +416,10 @@ test.describe('avancer au bouton sur téléphone', () => {
   });
 
   test('chaque étape tient dans l’écran, au-dessus du bouton', async ({ page }) => {
-    for (const [width, height] of [[390, 664], [375, 553], [360, 640]]) {
+    for (const [width, height] of [[412, 760], [412, 620], [390, 664], [375, 553], [360, 640], [360, 560], [320, 520]]) {
       await page.setViewportSize({ width, height });
-      await openHome(page);
+      if (page.url() === 'about:blank') await openHome(page);
+      else await page.waitForTimeout(300);
       const layout = await page.evaluate(() => {
         const limit = window.innerHeight - 62;
         return Array.from(document.querySelectorAll<HTMLElement>('main > section > div')).map((stage) => {
@@ -432,6 +433,9 @@ test.describe('avancer au bouton sur téléphone', () => {
         });
       });
       expect(layout.filter(({ above, below }) => !above || !below), `${width}x${height}`).toEqual([]);
+      // La carte garde sa place, même dans un navigateur intégré à une appli, moins haut.
+      const map = await page.locator('[data-stage="map"]').boundingBox();
+      expect(map?.height, `carte en ${width}x${height}`).toBeGreaterThan(width * 0.4);
     }
   });
 });

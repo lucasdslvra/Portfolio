@@ -609,7 +609,7 @@
     border: 0;
   }
 
-  .root[data-state='ready'] [id='contact'] .stage {
+  .root:not([data-state='flat']) [id='contact'] .stage {
     padding-bottom: calc(var(--advance-space) + 96px);
   }
 
@@ -631,29 +631,58 @@
   }
 }
 
-/* Petite hauteur : la suite du texte est dans « Lire le projet », la scène garde sa place. */
-@media (max-width: 820px) and (max-height: 740px) and (pointer: coarse) {
-  .root[data-state='ready'] .article > .summary {
+/*
+ * Téléphone : lib/scene/stage.ts mesure la place laissée à la scène dans chaque étape et resserre le texte
+ * par crans (data-dense, de 0 à 4) tant qu'elle est trop petite. La hauteur vraiment visible dépend du
+ * navigateur (barres de l'appli Google, d'Instagram…) et de la taille du texte réglée sur le téléphone.
+ */
+@media (max-width: 820px) and (pointer: coarse) {
+  /* Accueil : lignes serrées, puis sans le record, puis la carte et ses pastilles remplacent la liste. */
+  .hero[data-dense]:not([data-dense='0']) .list a {
+    min-height: 40px;
+  }
+
+  .hero[data-dense]:not([data-dense='0']) .intro p {
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  .hero[data-dense='2'] .lapBar,
+  .hero[data-dense='3'] .list,
+  .hero[data-dense='4'] .list,
+  .hero[data-dense='4'] .lapBar {
+    display: none;
+  }
+
+  /* Projets : la suite du texte est dans « Lire le projet ». */
+  .stage[data-dense='1'] .summary,
+  .stage[data-dense='2'] .summary,
+  .stage[data-dense='3'] .summary,
+  .stage[data-dense='4'] .summary {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
   }
-}
 
-/* Très petite hauteur (iPhone SE) : la carte et l'écran géant passent avant ce qu'on retrouve plus loin dans le tour. */
-@media (max-width: 820px) and (max-height: 600px) and (pointer: coarse) {
-  .root[data-state='ready'] .lapBar,
-  .root[data-state='ready'] .facts {
+  .stage[data-dense='2'] .summary,
+  .stage[data-dense='4'] .summary {
+    -webkit-line-clamp: 2;
+  }
+
+  .stage[data-dense='2'] .facts > * {
+    padding: 3px 0;
+  }
+
+  .stage[data-dense='3'] .facts,
+  .stage[data-dense='4'] .facts,
+  .stage[data-dense='4'] .article > p:not(.corner):not(.summary) {
     display: none;
   }
 
-  .root[data-state='ready'] .intro p {
-    font-size: 14px;
-  }
-
-  .root[data-state='ready'] .list a {
-    min-height: 40px;
+  /* Pastilles à l'échelle de la carte ; la zone à toucher ne change pas. */
+  .pins a > * {
+    transform: scale(var(--pin-scale, 1));
   }
 }
 
