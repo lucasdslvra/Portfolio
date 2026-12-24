@@ -457,6 +457,15 @@
     padding-bottom: 0;
   }
 
+  /* Fond blanc d'un bord à l'autre : le décor de la carte s'arrête au trait du haut de la liste. */
+  .list,
+  .lapBar {
+    background: var(--bg);
+    box-shadow:
+      -16px 0 var(--bg),
+      16px 0 var(--bg);
+  }
+
   .list {
     align-self: auto;
   }
