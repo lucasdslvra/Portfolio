@@ -16,6 +16,9 @@ const REGISTER_GRACE = 150;
 /** Les feux s'éteignent au plus tard à ce moment (ms depuis le début du chargement). */
 const MAX_WAIT = 5000;
 
+/** Gestes qui passent l'intro. Le script ci-dessous les écoute aussi, pour ceux qui arrivent avant React. */
+const SKIP_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
+
 /**
  * Script inline exécuté dans le <head>, avant le premier affichage, donc à chaque
  * chargement complet (arrivée, rafraîchissement) et jamais pendant la navigation
@@ -24,7 +27,7 @@ const MAX_WAIT = 5000;
  * d'attente feux allumés, comme le délai aléatoire d'un vrai départ.
  * Sans ce script, l'overlay reste masqué : aucun flash du site avant les feux.
  */
-export const START_LIGHTS_SCRIPT = `try{var d=document.documentElement;if(sessionStorage.getItem('ld-intro')!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){d.setAttribute('data-intro','');d.style.setProperty('--intro-hold',(200+Math.random()*500|0)+'ms')}}catch(e){}`;
+export const START_LIGHTS_SCRIPT = `try{var d=document.documentElement;if(sessionStorage.getItem('ld-intro')!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){d.setAttribute('data-intro','');d.style.setProperty('--intro-hold',(200+Math.random()*500|0)+'ms');${JSON.stringify(SKIP_EVENTS)}.forEach(function(n){addEventListener(n,function(){if(d.getAttribute('data-intro')==='')d.setAttribute('data-intro','skip')},{once:true,passive:true})})}}catch(e){}`;
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(0, ms)));
 
@@ -78,15 +81,22 @@ export function StartLights() {
     // Filet de sécurité si animationend ne se déclenche pas.
     const fallback = window.setTimeout(end, MAX_WAIT + 3000);
 
-    const events = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
     function cleanup() {
       window.clearTimeout(fallback);
       overlay?.removeEventListener('animationend', onAnimationEnd);
-      events.forEach((name) => window.removeEventListener(name, skip));
+      SKIP_EVENTS.forEach((name) => window.removeEventListener(name, skip));
     }
 
     overlay.addEventListener('animationend', onAnimationEnd);
-    events.forEach((name) => window.addEventListener(name, skip, { passive: true }));
+    SKIP_EVENTS.forEach((name) => window.addEventListener(name, skip, { passive: true }));
+    // Intro déjà passée avant le démarrage de React : sa sortie est en cours, ou même terminée.
+    if (root.getAttribute('data-intro') === 'skip') {
+      void Promise.all(overlay.getAnimations().map((a) => a.finished))
+        .catch(() => undefined)
+        .then(() => {
+          if (!done) end();
+        });
+    }
     return () => {
       done = true;
       cleanup();
