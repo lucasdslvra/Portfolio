@@ -80,6 +80,14 @@ const GLIDE_TIME = 2.5;
 /** Téléphone : hauteur à garder pour la scène, en part de la largeur, et crans de texte resserré pour y arriver. */
 const SCENE_SHARE = 0.42;
 const DENSEST = 4;
+/**
+ * Téléphone : les textes ne défilent pas par-dessus la scène, ils s'effacent et apparaissent sur place. Part de la
+ * fenêtre à parcourir pour qu'un texte disparaisse en partant, apparaisse en arrivant, et pour que les pastilles
+ * de la carte s'éteignent : avant que la caméra ne les emmène sur la liste.
+ */
+const TEXT_LEAVE = 0.12;
+const TEXT_ENTER = 0.22;
+const PINS_LEAVE = 0.05;
 /** Rayon d'une pastille de la carte (px), et vide à garder autour. */
 const PIN_RADIUS = 18;
 const PIN_GAP = 2;
@@ -242,6 +250,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   let veil: HTMLElement | null = null;
   /** Opacité du voile demandée par le texte de la section affichée. */
   let textVeil = 0;
+  /** Opacité des pastilles demandée par le départ de l'accueil au bouton. */
+  let pinVeil = 1;
   const projected = new THREE.Vector3();
 
   /** Conduit la voiture sur la maquette ; `scale` : sa taille par rapport au circuit. */
@@ -496,7 +506,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     if (veil) veil.style.opacity = String(Math.max(textVeil, section === 0 && !narrow ? ease(peekLevel * 1.5) : 0));
 
     aim(shot);
-    placePins(section === 0 ? clamp(1 - travel * 4) * clamp(1 - peekLevel * 3) * (trip ? clamp((trip.progress - 0.8) / 0.2) : 1) : 0);
+    placePins(section === 0 ? pinVeil * clamp(1 - travel * 4) * clamp(1 - peekLevel * 3) * (trip ? clamp((trip.progress - 0.8) / 0.2) : 1) : 0);
     renderer.render(scene, camera);
   };
 
@@ -678,12 +688,24 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     };
 
     /** Textes : ils s'effacent en quittant l'écran, avec le voile blanc qui les porte. */
+    /** Décalage (px) qui retient chaque texte à sa place, sur téléphone. */
+    const held = texts.map(() => 0);
     const fade = () => {
+      const inPlace = guided.matches && !calm;
+      pinVeil = 1;
       let strongest = 0;
       let index = 0;
       texts.forEach((text, i) => {
-        const away = Math.abs(text.getBoundingClientRect().top) / height;
-        const opacity = calm ? Number(away < 1) : 1 - clamp((away - 0.06) / 0.42);
+        const offset = text.getBoundingClientRect().top - held[i];
+        const away = Math.abs(offset) / height;
+        let opacity = calm ? Number(away < 1) : 1 - clamp((away - 0.06) / 0.42);
+        if (inPlace) opacity = 1 - clamp(away / (offset < 0 ? TEXT_LEAVE : TEXT_ENTER));
+        if (inPlace && i === 0) pinVeil = 1 - clamp(away / PINS_LEAVE);
+        const hold = inPlace && opacity > 0 ? -offset : 0;
+        if (hold !== held[i]) {
+          held[i] = hold;
+          text.style.transform = hold ? `translateY(${hold}px)` : '';
+        }
         // Opacité seule : les liens restent accessibles au clavier, le focus fait défiler jusqu'à eux.
         text.style.opacity = String(opacity);
         if (i && opacity > strongest) {
@@ -737,6 +759,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       html.style.scrollBehavior = 'auto';
       window.scrollTo(0, top);
       html.style.scrollBehavior = '';
+      // Tout de suite, sans attendre l'événement : les textes retenus sur place ne tremblent pas.
+      fade();
     };
     /** Navigation : le texte s'efface, la caméra vole jusqu'à la section, le nouveau texte arrive avec elle. */
     const travelTo = async (section: HTMLElement) => {

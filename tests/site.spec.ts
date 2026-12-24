@@ -415,6 +415,35 @@ test.describe('avancer au bouton sur téléphone', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
   });
 
+  test('au départ, les pastilles de la carte ne passent pas sur la liste', async ({ page }) => {
+    await openHome(page);
+    // À chaque image du départ : où en sont les pastilles et la liste, tant qu'on les voit.
+    await page.evaluate(() => {
+      const seen: { overlap: number; drift: number }[] = [];
+      Object.assign(window, { seen });
+      const layer = document.querySelector<HTMLElement>('[data-stage="pins"]');
+      const list = document.querySelector<HTMLElement>('ol[aria-label="Les virages du tour"]');
+      if (!layer || !list) return;
+      const start = list.getBoundingClientRect().top;
+      const look = () => {
+        const top = list.getBoundingClientRect().top;
+        if (Number(layer.style.opacity) > 0.05 && layer.style.visibility !== 'hidden') {
+          const lowest = Math.max(...Array.from(layer.querySelectorAll('a > *'), (el) => el.getBoundingClientRect().bottom));
+          seen.push({ overlap: lowest - top, drift: Math.abs(top - start) });
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await bar(page).getByRole('link', { name: 'Démarrer le tour' }).tap();
+    await expect(bar(page).getByRole('link', { name: 'Vers Lactiscan' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-stage="pins"]')).toBeHidden();
+    const seen = await page.evaluate(() => (window as unknown as { seen: { overlap: number; drift: number }[] }).seen);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(Math.max(...seen.map(({ overlap }) => overlap))).toBeLessThanOrEqual(3);
+    expect(Math.max(...seen.map(({ drift }) => drift))).toBeLessThanOrEqual(1);
+  });
+
   test('à l’arrivée, les crédits s’affichent et le bouton propose un nouveau tour', async ({ page }) => {
     await page.goto('/#tour');
     await expect(page.locator('footer')).toBeHidden();
