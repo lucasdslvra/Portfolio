@@ -9,11 +9,12 @@ import { ReaderHost } from '@/components/reader/ReaderHost';
 import { TRACK, VIEWBOX, turnLabel } from '@/lib/circuit';
 import { holdIntro } from '@/lib/intro';
 import { CORNER_STAGE } from '@/lib/scene/corners';
-import type { StageHandle } from '@/lib/scene/stage';
+import type { Pace, StageHandle } from '@/lib/scene/stage';
 import type { SceneData } from '@/lib/scene/types';
 import { EMAIL, GITHUB_URL, LINKEDIN_URL } from '@/lib/site';
 import type { OnboardMedia, ProjectSummary } from '@/lib/types';
 import styles from './HomeStage.module.css';
+import { AdvanceBar } from './AdvanceBar';
 import { LapPlayer } from './LapPlayer';
 import { PlayIcon } from './PlayIcon';
 import { ProjectPanel } from './ProjectPanel';
@@ -62,6 +63,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
   const handleRef = useRef<StageHandle | null>(null);
   const [state, setState] = useState<State>('loading');
   const [picked, setPicked] = useState(0);
+  const [place, setPlace] = useState<{ section: number; pace: Pace }>({ section: 0, pace: 'still' });
 
   useEffect(() => {
     const root = rootRef.current;
@@ -71,7 +73,12 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
       const { loadStage } = await importStage();
       const stage = await loadStage(scene);
       if (cancelled) return;
-      handleRef.current = stage.attach({ root, onPick: setPicked, onLost: () => setState('flat') });
+      handleRef.current = stage.attach({
+        root,
+        onPlace: (section, pace) => setPlace({ section, pace }),
+        onPick: setPicked,
+        onLost: () => setState('flat'),
+      });
       setState('ready');
       // La voiture et le premier clip finissent d'arriver derrière les feux.
       await stage.settled;
@@ -209,7 +216,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
         </section>
       </main>
 
-      <div className={styles.footer}>{footer}</div>
+      <div className={styles.footer} data-arrived={place.section === projects.length + 2 && place.pace === 'still'}>{footer}</div>
 
       <div className={styles.pins} data-stage="pins">
         {projects.map((project, i) => (
@@ -223,6 +230,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
         ))}
       </div>
 
+      <AdvanceBar projects={projects} {...place} />
       <LapPlayer media={lap} projectCount={projects.length} />
       <ReaderHost>{readers}</ReaderHost>
     </div>

@@ -28,7 +28,7 @@ export function ProjectPanel({ project, onBoard }: Props) {
         <h2 id={`${project.slug}-titre`}>
           {project.title}
         </h2>
-        <p>{project.description}</p>
+        <p className={styles.summary}>{project.description}</p>
         <dl className={styles.facts}>
           <dt>Type</dt>
           <dd>
