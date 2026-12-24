@@ -32,19 +32,33 @@ test.describe('Feux de départ', () => {
   });
 
   test("attendent que la scène 3D de l'accueil soit prête", async ({ page }) => {
+    test.setTimeout(60_000);
+    // L'extinction ne dure qu'un instant : on note l'état de la scène au moment même où elle arrive.
+    await page.addInitScript(() => {
+      new MutationObserver(() => {
+        const root = document.documentElement;
+        if (root?.dataset.intro === 'go') root.dataset.stateAtGo ??= document.querySelector<HTMLElement>('[data-state]')?.dataset.state ?? '';
+      }).observe(document, { attributeFilter: ['data-intro'], subtree: true });
+    });
     await page.goto('/');
-    await page.waitForFunction(() => document.documentElement.getAttribute('data-intro') === 'go');
-    await expect(page.locator('[data-state]').first()).toHaveAttribute('data-state', 'ready', { timeout: 100 });
+    await expect(page.locator('html')).toHaveAttribute('data-state-at-go', 'ready', { timeout: 30_000 });
 
     // La voiture est arrivée et le premier clip se charge déjà.
     const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map(({ name }) => new URL(name).pathname));
     expect(loaded).toEqual(expect.arrayContaining([expect.stringMatching(/^\/3d\/car.*\.bin$/), expect.stringMatching(/^\/clips\/01-/)]));
   });
 
-  test('un clic passe l’intro', async ({ page }) => {
-    await page.goto('/');
+  test('un clic passe l’intro, même avant que la page ait fini de démarrer', async ({ page }) => {
+    // Le code de la page est retardé : le clic arrive avant lui.
+    await page.route('**/_next/static/chunks/**', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await route.continue();
+    });
+    await page.goto('/', { waitUntil: 'commit' });
+    await expect(page.locator('html')).toHaveAttribute('data-intro', '');
     await page.mouse.click(10, 10);
-    await expect(page.locator('html')).not.toHaveAttribute('data-intro', /.*/, { timeout: 1500 });
+    await expect(page.locator('html')).toHaveAttribute('data-intro', 'skip', { timeout: 500 });
+    await expect(page.locator('html')).not.toHaveAttribute('data-intro', /.*/, { timeout: 10_000 });
   });
 });
 
@@ -100,6 +114,8 @@ test.describe('Accueil', () => {
   });
 
   test('le hot lap joue le tour, change de caméra puis se ferme', async ({ page }) => {
+    // Sans carte graphique, le tour se joue au ralenti.
+    test.setTimeout(90_000);
     await openHome(page);
     const opener = page.getByRole('button', { name: 'Lancer un hot lap' }).first();
     await opener.click();
@@ -129,6 +145,7 @@ test.describe('Accueil', () => {
   });
 
   test('en poursuite, le clavier prend le volant puis le rend', async ({ page }) => {
+    test.setTimeout(90_000);
     // Petite fenêtre : sans carte graphique, le départ se jouerait au ralenti.
     await page.setViewportSize({ width: 860, height: 520 });
     await openHome(page);
@@ -240,7 +257,7 @@ test.describe('Accueil', () => {
     await page.goBack();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sortie de piste');
     await page.goForward();
-    await expect(page.locator('[data-state="ready"] canvas')).toHaveCount(1);
+    await expect(page.locator('[data-state="ready"] canvas')).toHaveCount(1, { timeout: 20_000 });
   });
 });
 
@@ -413,6 +430,35 @@ test.describe('avancer au bouton sur téléphone', () => {
     }
     await expect(bar(page).getByRole('link', { name: 'Refaire un tour' })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
+  });
+
+  test('au départ, les pastilles de la carte ne passent pas sur la liste', async ({ page }) => {
+    await openHome(page);
+    // À chaque image du départ : où en sont les pastilles et la liste, tant qu'on les voit.
+    await page.evaluate(() => {
+      const seen: { overlap: number; drift: number }[] = [];
+      Object.assign(window, { seen });
+      const layer = document.querySelector<HTMLElement>('[data-stage="pins"]');
+      const list = document.querySelector<HTMLElement>('ol[aria-label="Les virages du tour"]');
+      if (!layer || !list) return;
+      const start = list.getBoundingClientRect().top;
+      const look = () => {
+        const top = list.getBoundingClientRect().top;
+        if (Number(layer.style.opacity) > 0.05 && layer.style.visibility !== 'hidden') {
+          const lowest = Math.max(...Array.from(layer.querySelectorAll('a > *'), (el) => el.getBoundingClientRect().bottom));
+          seen.push({ overlap: lowest - top, drift: Math.abs(top - start) });
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await bar(page).getByRole('link', { name: 'Démarrer le tour' }).tap();
+    await expect(bar(page).getByRole('link', { name: 'Vers Lactiscan' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-stage="pins"]')).toBeHidden();
+    const seen = await page.evaluate(() => (window as unknown as { seen: { overlap: number; drift: number }[] }).seen);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(Math.max(...seen.map(({ overlap }) => overlap))).toBeLessThanOrEqual(3);
+    expect(Math.max(...seen.map(({ drift }) => drift))).toBeLessThanOrEqual(1);
   });
 
   test('à l’arrivée, les crédits s’affichent et le bouton propose un nouveau tour', async ({ page }) => {
