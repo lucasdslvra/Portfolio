@@ -9,7 +9,7 @@ import { ReaderHost } from '@/components/reader/ReaderHost';
 import { TRACK, VIEWBOX, turnLabel } from '@/lib/circuit';
 import { holdIntro } from '@/lib/intro';
 import { CORNER_STAGE } from '@/lib/scene/corners';
-import type { StageHandle } from '@/lib/scene/stage';
+import type { Pace, StageHandle } from '@/lib/scene/stage';
 import type { SceneData } from '@/lib/scene/types';
 import { EMAIL, GITHUB_URL, LINKEDIN_URL } from '@/lib/site';
 import type { OnboardMedia, ProjectSummary } from '@/lib/types';
@@ -63,7 +63,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
   const handleRef = useRef<StageHandle | null>(null);
   const [state, setState] = useState<State>('loading');
   const [picked, setPicked] = useState(0);
-  const [place, setPlace] = useState({ section: 0, moving: false });
+  const [place, setPlace] = useState<{ section: number; pace: Pace }>({ section: 0, pace: 'still' });
 
   useEffect(() => {
     const root = rootRef.current;
@@ -75,7 +75,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
       if (cancelled) return;
       handleRef.current = stage.attach({
         root,
-        onPlace: (section, moving) => setPlace({ section, moving }),
+        onPlace: (section, pace) => setPlace({ section, pace }),
         onPick: setPicked,
         onLost: () => setState('flat'),
       });
@@ -216,7 +216,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
         </section>
       </main>
 
-      <div className={styles.footer} data-arrived={place.section === projects.length + 2 && !place.moving}>{footer}</div>
+      <div className={styles.footer} data-arrived={place.section === projects.length + 2 && place.pace === 'still'}>{footer}</div>
 
       <div className={styles.pins} data-stage="pins">
         {projects.map((project, i) => (

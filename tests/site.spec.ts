@@ -373,6 +373,36 @@ test.describe('avancer au bouton sur téléphone', () => {
     await expect(heading('DAStv')).toBeInViewport();
   });
 
+  test('le tour va jusqu’au contact quand le téléphone arrondit le défilement', async ({ page }) => {
+    test.setTimeout(120_000);
+    // Android arrête la page au pixel physique, parfois juste avant l'endroit demandé.
+    await page.addInitScript(() => {
+      const native = Object.getOwnPropertyDescriptor(window, 'scrollY')?.get;
+      const ratio = 2.625;
+      Object.defineProperty(window, 'scrollY', { get: () => Math.floor(native?.call(window) * ratio) / ratio });
+    });
+    await openHome(page);
+    const labels = [
+      'Démarrer le tour',
+      'Vers Lactiscan',
+      'Vers AC Paddock',
+      'Vers SpotiFiles',
+      'Vers MrVeto',
+      'Vers Stage Agence Élixir',
+      'Vers Custom Linux',
+      'Boucler le tour',
+      'Franchir l’arrivée',
+    ];
+    for (const label of labels) {
+      await bar(page).getByRole('link', { name: label }).tap({ timeout: 15_000 });
+      // Trois virages sans projet avant MrVeto : la voiture y passe en accéléré.
+      const pace = label === 'Vers MrVeto' ? 'En accéléré…' : 'En route…';
+      await expect(bar(page).getByRole('link', { name: pace })).toBeVisible();
+    }
+    await expect(bar(page).getByRole('link', { name: 'Refaire un tour' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
+  });
+
   test('à l’arrivée, les crédits s’affichent et le bouton propose un nouveau tour', async ({ page }) => {
     await page.goto('/#tour');
     await expect(page.locator('footer')).toBeHidden();

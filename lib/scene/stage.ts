@@ -28,7 +28,7 @@ const SLOW_FRAME = 22;
 type Attachment = {
   root: HTMLElement;
   /** Étape affichée, ou étape visée quand la voiture est en route. */
-  onPlace: (section: number, moving: boolean) => void;
+  onPlace: (section: number, pace: Pace) => void;
   /** Projet à mettre en avant : la voiture entre dans son virage, ou le pointeur est sur sa pastille. */
   onPick: (index: number) => void;
   /** Le contexte WebGL est perdu : la page continue sans la 3D. */
@@ -56,8 +56,14 @@ type Trip = {
   waiting: boolean;
 };
 
-/** Trajet lancé par le bouton du téléphone : c'est lui qui fait défiler la page, jusqu'à `to`. */
-type Leg = { section: number; from: number; to: number; progress: number; duration: number };
+/** still : à l'étape ; moving : en route ; fast : en accéléré, sur une longue portion sans projet. */
+export type Pace = 'still' | 'moving' | 'fast';
+
+/**
+ * Trajet lancé par le bouton du téléphone : c'est lui qui fait défiler la page. Il rejoint vite `start`, la fin
+ * de l'étape quittée (part `lead` de la durée), puis suit la route jusqu'à `to`.
+ */
+type Leg = { section: number; from: number; start: number; to: number; lead: number; progress: number; duration: number; pace: Pace };
 
 type Moment = { section: number; travel: number; plan: number };
 
@@ -71,6 +77,13 @@ const DIVE_AHEAD = 0.4;
 /** Téléphone : temps passé devant l'écran géant avant de glisser vers les captures, puis durée du glissement (s). */
 const SCREEN_TIME = 6;
 const GLIDE_TIME = 2.5;
+/** Téléphone : au-delà de cette distance entre deux étapes (m), la voiture passe en accéléré. */
+const FAST_FROM = 1000;
+/**
+ * Marge (px) pour reconnaître le début d'une section : le téléphone arrondit le défilement au pixel physique,
+ * et peut s'arrêter une fraction de pixel avant l'endroit demandé.
+ */
+const SCROLL_SLACK = 2;
 /** Téléphone : durée du mouvement de caméra autour du tour complet (s). */
 const ORBIT_TIME = 14;
 /** Attente la plus longue du premier clip une fois la voiture prête (ms). */
@@ -196,6 +209,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   /** Zone libre de la fenêtre pour chaque étape, texte déduit. */
   let areas: Rect[] = [];
   let calm = false;
+  /** Trajet au bouton en cours : la caméra reste derrière la voiture d'un bout à l'autre. */
+  let following = false;
   let picked = 0;
   /** Projet survolé dans la liste. */
   let peeked = -1;
@@ -414,7 +429,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     }
     if (travel > 0 && section < FINISH) {
       const landing = planShot(section + 1, 0, time);
-      if (section === count || section === TOUR) {
+      if (following && section > 0 && section <= count) {
+        const far = Math.abs(to - from) / TRACK_LENGTH_M;
+        const chase = chaseShot(distance, 2.6 + hump(travel) * far * 4, 1 + hump(travel) * (0.3 + far * 4));
+        shot = blendShots(blendShots(shot, chase, ease(travel / 0.3)), landing, ease((travel - 0.72) / 0.28));
+      } else if (section === count || section === TOUR) {
         shot = blendShots(shot, landing, eased);
       } else {
         const far = Math.abs(to - from) / TRACK_LENGTH_M;
@@ -459,7 +478,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     });
     model.applyStands();
     if (section === TOUR) model.bars.grow(1 - ease(travel / 0.5));
-    else model.bars.grow(section === count ? clamp((travel - 0.45) / 0.55) : 0);
+    else model.bars.grow(section === count ? clamp(following ? (travel - 0.72) / 0.28 : (travel - 0.45) / 0.55) : 0);
     model.lamps.emissiveIntensity = section === FINISH || (section === TOUR && travel > 0.5) ? 1.6 : 0.05;
 
     // L'écran levé depuis l'accueil passe derrière le texte : le voile le garde lisible.
@@ -602,7 +621,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       const y = window.scrollY;
       let position = 0;
       bounds.forEach(({ top, height: h }, i) => {
-        if (y >= top) position = i + Math.min((y - top) / h, 0.9999);
+        if (y >= top - SCROLL_SLACK) position = i + clamp((y - top) / h, 0, 0.9999);
       });
       return position;
     };
@@ -661,20 +680,42 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     let leg: Leg | null = null;
     /** Temps passé à l'étape affichée (s). */
     let stay = 0;
+    /** Dernier défilement connu à une étape : on n'y corrige rien. */
+    let parked = -1;
     let placeKey = '';
     const scrollRoom = (section: number) => bounds[section].hold * bounds[section].height;
     const driveTo = (section: number, top = bounds[section].top) => {
       const from = window.scrollY;
-      const screens = Math.abs(top - from) / height;
-      leg = { section, from, to: top, progress: 0, duration: clamp(1.4 + screens * 0.6, 0.6, 3.4) };
+      const previous = section - 1;
+      const start = previous >= 0 ? bounds[previous].top + scrollRoom(previous) : from;
+      const lead = from < start - SCROLL_SLACK ? 0.6 : 0;
+      // En arrière : simple retour au bord de l'étape.
+      const meters = top < from ? 0 : stops[section] - (stops[previous] ?? 0);
+      const duration = top < from ? 0.8 : lead + Math.min(2.6 + meters / 900, 4.6);
+      leg = {
+        section,
+        from,
+        start: lead ? start : from,
+        to: top,
+        lead: lead / duration,
+        progress: 0,
+        duration,
+        pace: meters > FAST_FROM ? 'fast' : 'moving',
+      };
     };
     /** Fait avancer le trajet en cours ; à l'arrêt, montre l'écran du virage puis ses captures. */
     const guide = (elapsed: number) => {
       const seconds = Math.min(elapsed, 0.5);
       if (leg) {
         leg.progress = calm ? 1 : leg.progress + seconds / leg.duration;
-        scrollToNow(mix(leg.from, leg.to, ease(leg.progress)));
-        if (leg.progress >= 1) leg = null;
+        const { from, start, to, lead, progress } = leg;
+        // La route est déjà adoucie au départ et à l'arrivée par `draw`.
+        if (progress < lead) scrollToNow(mix(from, start, ease(progress / lead)));
+        else scrollToNow(mix(start, to, clamp((progress - lead) / (1 - lead))));
+        if (progress >= 1) {
+          leg = null;
+          parked = window.scrollY;
+        }
         stay = 0;
         return;
       }
@@ -683,12 +724,13 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         return;
       }
       const { section, travel } = momentAt(readScroll());
-      if (travel > 0.001) {
+      if (travel > 0 && Math.abs(window.scrollY - parked) > SCROLL_SLACK) {
         // Entre deux étapes (rotation de l'écran, adresse restaurée) : le doigt ne peut pas en sortir, la voiture si.
         if (travel > 0.5) driveTo(section + 1);
         else driveTo(section, bounds[section].top + scrollRoom(section));
         return;
       }
+      parked = window.scrollY;
       if (calm || section === 0 || section === FINISH) return;
       stay += seconds;
       const reveal = section === TOUR ? stay / ORBIT_TIME : ease((stay - SCREEN_TIME) / GLIDE_TIME);
@@ -697,11 +739,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     };
     const reportPlace = () => {
       const section = leg?.section ?? momentAt(readScroll()).section;
-      const moving = leg !== null || trip !== null;
-      const key = `${section},${moving}`;
+      const pace = leg?.pace ?? (trip ? 'moving' : 'still');
+      const key = `${section},${pace}`;
       if (key === placeKey) return;
       placeKey = key;
-      onPlace(section, moving);
+      onPlace(section, pace);
     };
 
     document.addEventListener(
@@ -836,6 +878,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       if (!root.dataset.reading) guide(elapsed);
       else leg = null;
       reportPlace();
+      following = leg !== null || (following && Math.abs(readScroll() - position) > 1e-3);
       const goal = readScroll();
       // Un projet est ouvert par-dessus : une fois en place, la scène se met en pause.
       if (root.dataset.reading && drawnKey && !trip && Math.abs(goal - position) < 1e-3) {

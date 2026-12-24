@@ -1,3 +1,4 @@
+import type { Pace } from '@/lib/scene/stage';
 import type { ProjectSummary } from '@/lib/types';
 import styles from './HomeStage.module.css';
 
@@ -5,14 +6,15 @@ type Props = {
   projects: ProjectSummary[];
   /** Étape affichée, ou visée pendant un trajet : accueil, un virage par projet, le tour, l'arrivée. */
   section: number;
-  moving: boolean;
+  pace: Pace;
 };
 
 /**
  * Téléphone : le bouton qui fait avancer sur le circuit, à la place du défilement. Ce sont des liens vers
  * les sections ; lib/scene/stage.ts conduit la voiture pour `data-stage="advance"`, et fait voler la caméra sinon.
  */
-export function AdvanceBar({ projects, section, moving }: Props) {
+export function AdvanceBar({ projects, section, pace }: Props) {
+  const moving = pace !== 'still';
   const steps = [
     { id: 'accueil', go: 'Refaire un tour' },
     ...projects.map(({ slug, title }, i) => ({ id: slug, go: i ? `Vers ${title}` : 'Démarrer le tour' })),
@@ -36,7 +38,7 @@ export function AdvanceBar({ projects, section, moving }: Props) {
         data-stage={finished ? undefined : 'advance'}
         aria-disabled={moving}
       >
-        {moving ? 'En route…' : next.go}
+        {pace === 'fast' ? 'En accéléré…' : moving ? 'En route…' : next.go}
         {!moving && <span aria-hidden="true">{finished ? '↺' : '→'}</span>}
       </a>
     </nav>
