@@ -48,6 +48,15 @@ export function frameShot(viewport: Viewport, framing: Framing): Shot {
   };
 }
 
+/**
+ * Dézoom de `a` vers `b` : la distance au sujet est multipliée par le même facteur à chaque instant, pour un recul
+ * régulier à l'œil. Un simple mélange partirait très vite, puis semblerait s'arrêter.
+ */
+export function zoomOut(a: Shot, b: Shot, k: number): Shot {
+  const ratio = b.position.distanceTo(b.target) / a.position.distanceTo(a.target);
+  return blendShots(a, b, Math.abs(ratio - 1) < 0.01 ? k : (ratio ** k - 1) / (ratio - 1));
+}
+
 export function blendShots(a: Shot, b: Shot, k: number): Shot {
   if (k <= 0) return a;
   if (k >= 1) return b;
