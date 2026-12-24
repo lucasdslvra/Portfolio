@@ -65,9 +65,12 @@ export const metadata: Metadata = {
     description,
   },
   robots: {
+    // Pour tous les moteurs, pas seulement Google : extraits et images d'aperçu sans limite.
     index: true,
     follow: true,
-    googleBot: { index: true, follow: true, 'max-video-preview': -1, 'max-image-preview': 'large', 'max-snippet': -1 },
+    'max-video-preview': -1,
+    'max-image-preview': 'large',
+    'max-snippet': -1,
   },
   themeColor: '#FFFFFF',
   colorScheme: 'light',

@@ -77,6 +77,11 @@ const DIVE_AHEAD = 0.4;
 /** Téléphone : temps passé devant l'écran géant avant de glisser vers les captures, puis durée du glissement (s). */
 const SCREEN_TIME = 6;
 const GLIDE_TIME = 2.5;
+/** Téléphone : hauteur à garder pour la scène, en part de la largeur, et crans de texte resserré pour y arriver. */
+const SCENE_SHARE = 0.42;
+const DENSEST = 4;
+/** Hauteur de carte (px) à partir de laquelle les pastilles ont leur taille normale. */
+const PIN_MAP = 210;
 /** Téléphone : au-delà de cette distance entre deux étapes (m), la voiture passe en accéléré. */
 const FAST_FROM = 1000;
 /**
@@ -559,10 +564,27 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     peekLevel = 0;
     trip = null;
     host.append(canvas);
+    const guided = window.matchMedia(GUIDED);
 
     /* ——— Mise en page ——— */
     /** Début, hauteur et part de chaque section avant le départ vers la suivante. */
     let bounds: { top: number; height: number; hold: number }[] = [];
+    /** Téléphone : resserre le texte de chaque étape jusqu'à ce que la scène ait assez de place. */
+    const makeRoom = () => {
+      texts.forEach((text, i) => {
+        if (!guided.matches) {
+          delete text.dataset.dense;
+          return;
+        }
+        const article = text.firstElementChild as HTMLElement;
+        for (let dense = 0; dense <= DENSEST; dense++) {
+          text.dataset.dense = String(dense);
+          const room = i === 0 ? map.offsetHeight : article.offsetTop - 78;
+          if (room >= width * SCENE_SHARE) break;
+        }
+      });
+      pinLayer?.style.setProperty('--pin-scale', guided.matches ? String(clamp(map.offsetHeight / PIN_MAP, 0.75, 1)) : '1');
+    };
     const layout = () => {
       width = document.documentElement.clientWidth;
       height = window.innerHeight;
@@ -577,6 +599,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       camera.fov = (2 * Math.atan((HALF_FOV * canvasHeight) / height) * 180) / Math.PI;
       camera.aspect = width / canvasHeight;
       camera.updateProjectionMatrix();
+      makeRoom();
       areas = texts.map((text, i) => {
         if (i === 0) return { x: map.offsetLeft, y: map.offsetTop, w: map.offsetWidth, h: Math.max(map.offsetHeight, 120) };
         if (!narrow) return { x: width * 0.46, y: 84, w: width * 0.52, h: height - 110 };
@@ -676,7 +699,6 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     };
 
     /* ——— Téléphone : avancer au bouton ——— */
-    const guided = window.matchMedia(GUIDED);
     let leg: Leg | null = null;
     /** Temps passé à l'étape affichée (s). */
     let stay = 0;
@@ -915,6 +937,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     window.addEventListener('scroll', fade, { signal, passive: true });
     const observer = new ResizeObserver(layout);
     observer.observe(main);
+    // La hauteur visible ou la taille du texte peut changer sans que la fenêtre le signale (navigateurs intégrés aux applis).
+    observer.observe(host);
+    for (const text of texts) if (text.firstElementChild) observer.observe(text.firstElementChild);
     document.addEventListener(
       'visibilitychange',
       () => {
