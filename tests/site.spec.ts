@@ -324,6 +324,17 @@ test.describe('Détail d’un projet', () => {
   });
 });
 
+test('les moteurs de recherche ont tout sans JavaScript', async ({ request }) => {
+  const html = await (await request.get('/')).text();
+  expect(html).toContain('<link rel="canonical" href="https://ldasilveira.fr/"/>');
+  expect(html).toMatch(/<meta name="robots" content="index, follow,[^"]*max-image-preview:large/);
+  for (const slug of ['acpaddock', 'customlinux', 'dastv', 'lactiscan', 'mrveto', 'spotifystats', 'stage']) {
+    expect(html).toContain(`id="projet-${slug}"`);
+  }
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: https://ldasilveira.fr/sitemap.xml');
+  expect(await (await request.get('/sitemap.xml')).text()).toMatch(/<lastmod>\d{4}-\d\d-\d\dT/);
+});
+
 test('la 404 s’affiche', async ({ page }) => {
   const response = await page.goto('/cette-page-nexiste-pas');
   expect(response?.status()).toBe(404);
