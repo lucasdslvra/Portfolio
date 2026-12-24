@@ -215,6 +215,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   /** Position de la voiture (m) à chaque étape. */
   const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M - 6];
 
+  /** Où la voiture s'est arrêtée pour le tour complet (m) : l'étape, ou plus loin si le replay l'y a menée. */
+  let tourCar = stops[TOUR];
+
   const roam = createRoam(lap, projects.map(({ from, to }, i) => ({ from, to, apex: stations[i].apex })));
 
   /* ——— État lié à la page affichée ——— */
@@ -421,7 +424,13 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       distance = mix(free, arrival, ease((travel - HOME_REST) / 0.14));
     } else if (live >= 0) {
       free = calm ? from : stations[live].frame().distance;
-      distance = mix(free, arrival, eased);
+      // Le replay du dernier virage passe la ligne, où la télémétrie repart de zéro : la voiture, elle, continue.
+      if (free < from - TRACK_LENGTH_M / 2) free += TRACK_LENGTH_M;
+      // Vers le tour complet, elle ne recule pas si elle est déjà plus loin que l'étape.
+      if (section === count) tourCar = Math.max(to, Math.min(free, stops[FINISH]));
+      distance = mix(free, section === count ? tourCar : arrival, eased);
+    } else if (section === TOUR) {
+      distance = mix(tourCar, to, eased);
     }
     let scale = section ? 0.1 : mix(0.17, 0.1, ease(travel / 0.4));
     let landed = 1;
