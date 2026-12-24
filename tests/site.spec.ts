@@ -312,7 +312,8 @@ test.describe('Détail d’un projet', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
   });
 
-  test('les anciennes adresses ouvrent le bon endroit', async ({ page }) => {
+  test('les anciennes adresses ouvrent le bon endroit', async ({ page, request }) => {
+    expect((await request.get('/projets', { maxRedirects: 0 })).status()).toBe(308);
     await page.goto('/projets/lactiscan');
     await expect(page).toHaveURL(/\/#projet-lactiscan$/);
     await expect(page.getByRole('dialog', { name: 'Lactiscan' })).toBeVisible();
