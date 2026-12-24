@@ -8,7 +8,7 @@ import { BRAKING, buildLap } from './lapData';
 import { createDriveSession } from './driveSession';
 import { createDriveSound } from './driveSound';
 import { createLapPlayer, type LapPlayer } from './lapPlayer';
-import { clamp, ease, hump, mix } from './math';
+import { clamp, ease, hump, mix, type Pt } from './math';
 import { addModelTrees, buildModel, freezeModel } from './model';
 import { createRace } from './race';
 import { createRoam } from './roam';
@@ -80,6 +80,9 @@ const GLIDE_TIME = 2.5;
 /** Téléphone : hauteur à garder pour la scène, en part de la largeur, et crans de texte resserré pour y arriver. */
 const SCENE_SHARE = 0.42;
 const DENSEST = 4;
+/** Rayon d'une pastille de la carte (px), et vide à garder autour. */
+const PIN_RADIUS = 18;
+const PIN_GAP = 2;
 /** Hauteur de carte (px) à partir de laquelle les pastilles ont leur taille normale. */
 const PIN_MAP = 210;
 /** Téléphone : au-delà de cette distance entre deux étapes (m), la voiture passe en accéléré. */
@@ -213,6 +216,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   let narrow = false;
   /** Zone libre de la fenêtre pour chaque étape, texte déduit. */
   let areas: Rect[] = [];
+  /** Zone donnée à la caméra pour la carte de l'accueil : celle de la page, corrigée par `fitMap` sur écran étroit. */
+  let mapArea: Rect = { x: 0, y: 0, w: 1, h: 1 };
+  let pinScale = 1;
   let calm = false;
   /** Trajet au bouton en cours : la caméra reste derrière la voiture d'un bout à l'autre. */
   let following = false;
@@ -268,7 +274,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         elevation: narrow ? 1.06 : 0.8,
         width: 32.5,
         height: narrow ? 23 : 21.5,
-        area,
+        area: mapArea,
         fog: 9,
         shadow: 24,
       });
@@ -499,13 +505,67 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     pinLayer.style.opacity = String(opacity);
     pinLayer.style.visibility = opacity ? 'visible' : 'hidden';
     if (!opacity) return;
+    const spots = pinSpots();
     pins.forEach((pin, i) => {
-      const { anchor, base } = stations[i];
-      projected.set(anchor[0], base + 1.6, anchor[1]).project(camera);
-      const x = (projected.x * 0.5 + 0.5) * width;
-      const y = (0.5 - projected.y * 0.5) * canvasHeight;
-      pin.style.transform = `translate(${x}px, ${y}px)`;
+      pin.style.transform = `translate(${spots[i][0]}px, ${spots[i][1]}px)`;
     });
+  };
+
+  /** Point de la maquette, en pixels dans la fenêtre. */
+  const toScreen = (x: number, y: number, z: number): Pt => {
+    projected.set(x, y, z).project(camera);
+    return [(projected.x * 0.5 + 0.5) * width, (0.5 - projected.y * 0.5) * canvasHeight];
+  };
+
+  /** Centre des pastilles à l'écran ; deux virages trop proches s'écartent juste assez pour rester lisibles. */
+  const pinSpots = (): Pt[] => {
+    const spots = stations.map(({ anchor, base }) => toScreen(anchor[0], base + 1.6, anchor[1]));
+    const apart = 2 * PIN_RADIUS * pinScale + PIN_GAP;
+    for (let pass = 0; pass < 3; pass++) {
+      spots.forEach((a, i) => {
+        for (const b of spots.slice(i + 1)) {
+          const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+          const distance = Math.hypot(dx, dy) || 1;
+          const push = (apart - distance) / 2 / distance;
+          if (push <= 0) continue;
+          a[0] -= dx * push;
+          a[1] -= dy * push;
+          b[0] += dx * push;
+          b[1] += dy * push;
+        }
+      });
+    }
+    return spots;
+  };
+
+  /** Écran étroit : cadre la carte pour que le tracé et ses pastilles entières tiennent dans la zone `area`. */
+  const fitMap = (area: Rect) => {
+    mapArea = area;
+    if (!narrow) return;
+    const margin = PIN_RADIUS * pinScale + PIN_GAP;
+    for (let pass = 0; pass < 4; pass++) {
+      aim(planShot(0, 0));
+      let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+      const include = ([x, y]: Pt, pad: number) => {
+        left = Math.min(left, x - pad);
+        right = Math.max(right, x + pad);
+        top = Math.min(top, y - pad);
+        bottom = Math.max(bottom, y + pad);
+      };
+      for (const spot of pinSpots()) include(spot, margin);
+      for (let meters = 0; meters < TRACK_LENGTH_M; meters += 50) {
+        const u = track.uOf(meters);
+        const [x, z] = track.at(track.path, u);
+        include(toScreen(x, model.heightAt(u), z), 4);
+      }
+      const zoom = Math.min(area.w / (right - left), area.h / (bottom - top));
+      const w = mapArea.w * zoom;
+      const h = mapArea.h * zoom;
+      // Le contenu se recentre dans la zone, en gardant son décalage par rapport au point visé.
+      const x = area.x + area.w / 2 - ((left + right) / 2 - (mapArea.x + mapArea.w / 2)) * zoom;
+      const y = area.y + area.h / 2 - ((top + bottom) / 2 - (mapArea.y + mapArea.h / 2)) * zoom;
+      mapArea = { x: x - w / 2, y: y - h / 2, w, h };
+    }
   };
 
   /** Nuanceurs compilés à part quand la carte graphique le permet : les premières images ne figent pas les feux. */
@@ -583,7 +643,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
           if (room >= width * SCENE_SHARE) break;
         }
       });
-      pinLayer?.style.setProperty('--pin-scale', guided.matches ? String(clamp(map.offsetHeight / PIN_MAP, 0.75, 1)) : '1');
+      pinScale = guided.matches ? clamp(map.offsetHeight / PIN_MAP, 0.75, 1) : 1;
+      pinLayer?.style.setProperty('--pin-scale', String(pinScale));
     };
     const layout = () => {
       width = document.documentElement.clientWidth;
@@ -606,6 +667,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         const article = text.firstElementChild as HTMLElement;
         return { x: 12, y: 70, w: width - 24, h: Math.max(article.offsetTop - 78, 140) };
       });
+      fitMap(areas[0]);
       bounds = sections.map((section) => {
         const h = section.offsetHeight;
         const tail = parseFloat(getComputedStyle(section).paddingBottom);
