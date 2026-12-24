@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
 import { canPreloadMedia } from '../intro';
 import { readGearbox, type Telemetry } from '../telemetry';
-import { blendShots, frameShot, HALF_FOV, type Rect, type Shot } from './camera';
+import { blendShots, frameShot, HALF_FOV, zoomOut, type Rect, type Shot } from './camera';
 import { buildCar } from './car';
 import { BRAKING, buildLap } from './lapData';
 import { createDriveSession } from './driveSession';
@@ -215,6 +215,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   /** Position de la voiture (m) à chaque étape. */
   const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M - 6];
 
+  /** Où la voiture s'est arrêtée pour le tour complet (m) : l'étape, ou plus loin si le replay l'y a menée. */
+  let tourCar = stops[TOUR];
+
   const roam = createRoam(lap, projects.map(({ from, to }, i) => ({ from, to, apex: stations[i].apex })));
 
   /* ——— État lié à la page affichée ——— */
@@ -421,7 +424,13 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       distance = mix(free, arrival, ease((travel - HOME_REST) / 0.14));
     } else if (live >= 0) {
       free = calm ? from : stations[live].frame().distance;
-      distance = mix(free, arrival, eased);
+      // Le replay du dernier virage passe la ligne, où la télémétrie repart de zéro : la voiture, elle, continue.
+      if (free < from - TRACK_LENGTH_M / 2) free += TRACK_LENGTH_M;
+      // Vers le tour complet, elle ne recule pas si elle est déjà plus loin que l'étape.
+      if (section === count) tourCar = Math.max(to, Math.min(free, stops[FINISH]));
+      distance = mix(free, section === count ? tourCar : arrival, eased);
+    } else if (section === TOUR) {
+      distance = mix(tourCar, to, eased);
     }
     let scale = section ? 0.1 : mix(0.17, 0.1, ease(travel / 0.4));
     let landed = 1;
@@ -450,7 +459,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     }
     if (travel > 0 && section < FINISH) {
       const landing = planShot(section + 1, 0, time);
-      if (following && section > 0 && section <= count) {
+      if (following && section === count) {
+        shot = zoomOut(shot, landing, eased);
+      } else if (following && section > 0 && section < count) {
         const far = Math.abs(to - from) / TRACK_LENGTH_M;
         const chase = chaseShot(distance, 2.6 + hump(travel) * far * 4, 1 + hump(travel) * (0.3 + far * 4));
         shot = blendShots(blendShots(shot, chase, ease(travel / 0.3)), landing, ease((travel - 0.72) / 0.28));
@@ -499,7 +510,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     });
     model.applyStands();
     if (section === TOUR) model.bars.grow(1 - ease(travel / 0.5));
-    else model.bars.grow(section === count ? clamp(following ? (travel - 0.72) / 0.28 : (travel - 0.45) / 0.55) : 0);
+    else model.bars.grow(section === count ? clamp((travel - 0.45) / 0.55) : 0);
     model.lamps.emissiveIntensity = section === FINISH || (section === TOUR && travel > 0.5) ? 1.6 : 0.05;
 
     // L'écran levé depuis l'accueil passe derrière le texte : le voile le garde lisible.
@@ -786,6 +797,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
 
     /* ——— Téléphone : avancer au bouton ——— */
     let leg: Leg | null = null;
+    /** Avancement de l'étape quittée par un dézoom : elle reste figée ainsi pendant qu'on s'éloigne. */
+    let departPlan: number | null = null;
     /** Temps passé à l'étape affichée (s). */
     let stay = 0;
     /** Dernier défilement connu à une étape : on n'y corrige rien. */
@@ -793,9 +806,18 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     let placeKey = '';
     const scrollRoom = (section: number) => bounds[section].hold * bounds[section].height;
     const driveTo = (section: number, top = bounds[section].top) => {
-      const from = window.scrollY;
       const previous = section - 1;
-      const start = previous >= 0 ? bounds[previous].top + scrollRoom(previous) : from;
+      const start = previous >= 0 ? bounds[previous].top + scrollRoom(previous) : window.scrollY;
+      departPlan = null;
+      if (section === TOUR && top > window.scrollY) {
+        // Boucler le tour : un dézoom depuis ce qu'on regarde, écran ou captures, sans passer de l'un à l'autre.
+        departPlan = momentAt(readScroll()).plan;
+        if (window.scrollY < start) {
+          scrollToNow(start);
+          position = readScroll();
+        }
+      }
+      const from = window.scrollY;
       const lead = from < start - SCROLL_SLACK ? 0.6 : 0;
       // En arrière : simple retour au bord de l'étape.
       const meters = top < from ? 0 : stops[section] - (stops[previous] ?? 0);
@@ -1012,6 +1034,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         const section = moment.travel > 0.5 ? moment.section + 1 : moment.section;
         moment = { section, travel: 0, plan: section ? 0.2 : 0 };
       }
+      if (following && departPlan !== null && moment.section === count) moment.plan = departPlan;
       const live = !calm && (moment.section <= count || trip !== null);
       const key = [position, peekLevel, width, height, picked, peeked].join();
       if (!live && key === drawnKey) return;
