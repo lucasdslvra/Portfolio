@@ -428,7 +428,7 @@ test.describe('avancer au bouton sur téléphone', () => {
   });
 
   test('chaque étape tient dans l’écran, au-dessus du bouton', async ({ page }) => {
-    for (const [width, height] of [[412, 760], [412, 620], [390, 664], [375, 553], [360, 640], [360, 560], [320, 520]]) {
+    for (const [width, height] of [[412, 760], [390, 742], [412, 620], [390, 664], [375, 553], [360, 640], [360, 560], [320, 520]]) {
       await page.setViewportSize({ width, height });
       if (page.url() === 'about:blank') await openHome(page);
       else await page.waitForTimeout(300);
@@ -448,6 +448,20 @@ test.describe('avancer au bouton sur téléphone', () => {
       // La carte garde sa place, même dans un navigateur intégré à une appli, moins haut.
       const map = await page.locator('[data-stage="map"]').boundingBox();
       expect(map?.height, `carte en ${width}x${height}`).toBeGreaterThan(width * 0.4);
+      // Les pastilles restent dans la carte, sans toucher la liste ni se recouvrir.
+      const pins = await page.locator('[data-stage="pins"] a > *').evaluateAll((badges) =>
+        badges.map((badge) => {
+          const { left, right, top, bottom, width: size } = badge.getBoundingClientRect();
+          return { left, right, top, bottom, size, x: (left + right) / 2, y: (top + bottom) / 2 };
+        }),
+      );
+      for (const [i, pin] of pins.entries()) {
+        expect(pin.top).toBeGreaterThanOrEqual((map?.y ?? 0) - 1);
+        expect(pin.bottom).toBeLessThanOrEqual((map?.y ?? 0) + (map?.height ?? 0) + 1);
+        expect(pin.left).toBeGreaterThanOrEqual(0);
+        expect(pin.right).toBeLessThanOrEqual(width);
+        for (const other of pins.slice(i + 1)) expect(Math.hypot(pin.x - other.x, pin.y - other.y)).toBeGreaterThan(pin.size - 1);
+      }
     }
   });
 });
