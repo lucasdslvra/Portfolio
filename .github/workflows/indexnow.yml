@@ -1,0 +1,35 @@
+name: IndexNow
+
+# Après chaque mise en production, prévient les moteurs qui suivent IndexNow (Bing, Yandex, Seznam, Naver, Yep…).
+# Google et Brave n'en font pas partie.
+on:
+  deployment_status:
+  # Lancement à la main : signale aussi les adresses des anciennes versions, pour que les moteurs suivent leur redirection.
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  SITE: https://ldasilveira.fr
+  # Clé publique par principe : elle est servie par le site (public/<clé>.txt).
+  KEY: 5cc7224d468a31025bb5656b6b16f615
+
+jobs:
+  signaler:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Vérifier que la clé est en ligne
+        run: test "$(curl -fsS --retry 5 --retry-all-errors --retry-delay 10 "$SITE/$KEY.txt")" = "$KEY"
+      - name: Envoyer les adresses
+        run: |
+          paths='["/"]'
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            paths='["/", "/projets", "/projects", "/contact", "/projets/acpaddock", "/projets/dastv", "/projets/lactiscan", "/projets/mrveto", "/projets/spotifystats", "/projets/stage"]'
+          fi
+          jq -n --arg site "$SITE" --arg key "$KEY" --argjson paths "$paths" \
+            '{host: ($site | ltrimstr("https://")), key: $key, keyLocation: "\($site)/\($key).txt", urlList: ($paths | map($site + .))}' |
+            curl -fsS --retry 3 -H 'Content-Type: application/json; charset=utf-8' --data @- https://api.indexnow.org/indexnow

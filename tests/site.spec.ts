@@ -312,7 +312,8 @@ test.describe('Détail d’un projet', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
   });
 
-  test('les anciennes adresses ouvrent le bon endroit', async ({ page }) => {
+  test('les anciennes adresses ouvrent le bon endroit', async ({ page, request }) => {
+    expect((await request.get('/projets', { maxRedirects: 0 })).status()).toBe(308);
     await page.goto('/projets/lactiscan');
     await expect(page).toHaveURL(/\/#projet-lactiscan$/);
     await expect(page.getByRole('dialog', { name: 'Lactiscan' })).toBeVisible();
@@ -322,6 +323,17 @@ test.describe('Détail d’un projet', () => {
     await expect(page).toHaveURL(/\/#contact$/);
     await expect(page.getByRole('heading', { level: 2, name: 'Arrivée : me contacter' })).toBeInViewport();
   });
+});
+
+test('les moteurs de recherche ont tout sans JavaScript', async ({ request }) => {
+  const html = await (await request.get('/')).text();
+  expect(html).toContain('<link rel="canonical" href="https://ldasilveira.fr/"/>');
+  expect(html).toMatch(/<meta name="robots" content="index, follow,[^"]*max-image-preview:large/);
+  for (const slug of ['acpaddock', 'customlinux', 'dastv', 'lactiscan', 'mrveto', 'spotifystats', 'stage']) {
+    expect(html).toContain(`id="projet-${slug}"`);
+  }
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: https://ldasilveira.fr/sitemap.xml');
+  expect(await (await request.get('/sitemap.xml')).text()).toMatch(/<lastmod>\d{4}-\d\d-\d\dT/);
 });
 
 test('la 404 s’affiche', async ({ page }) => {

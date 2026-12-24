@@ -6,11 +6,11 @@ const nextConfig = {
 	poweredByHeader: false,
 	async redirects() {
 		// Le site tient en une page : les adresses des anciennes versions y mènent.
-		// Redirections temporaires, pour pouvoir revenir à une version à plusieurs pages.
+		// Redirections définitives, pour que les moteurs de recherche oublient ces adresses.
 		return [
-			{ source: "/:base(projets|projects)", destination: "/#accueil", permanent: false },
-			{ source: "/:base(projets|projects)/:slug", destination: "/#projet-:slug", permanent: false },
-			{ source: "/contact", destination: "/#contact", permanent: false },
+			{ source: "/:base(projets|projects)", destination: "/#accueil", permanent: true },
+			{ source: "/:base(projets|projects)/:slug", destination: "/#projet-:slug", permanent: true },
+			{ source: "/contact", destination: "/#contact", permanent: true },
 		];
 	},
 	async headers() {
