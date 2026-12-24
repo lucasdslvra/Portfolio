@@ -49,6 +49,13 @@ html {
   }
 }
 
+/* Téléphone : c'est le bouton « avancer » qui parcourt le circuit (components/home/AdvanceBar.tsx). */
+@media (max-width: 820px) and (pointer: coarse) {
+  html:has([data-state='ready']) {
+    overflow: hidden;
+  }
+}
+
 body {
   margin: 0;
   background: var(--bg);

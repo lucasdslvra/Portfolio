@@ -18,6 +18,8 @@ import type { Decor, Quality, SceneData, SceneProject } from './types';
 
 /** Sous cette largeur, le texte passe sous la scène (même valeur que HomeStage.module.css). */
 const NARROW = 820;
+/** Téléphone : un bouton fait avancer d'étape en étape, à la place du défilement (même condition que HomeStage.module.css). */
+const GUIDED = `(max-width: ${NARROW}px) and (pointer: coarse)`;
 /** Au-delà de ce saut (en sections), la caméra s'envole au lieu de suivre la piste à toute allure. */
 const JUMP = 1.6;
 /** Durée d'une image au-dessus de laquelle la définition baisse d'un cran (ms) : sous 45 images par seconde. */
@@ -25,6 +27,8 @@ const SLOW_FRAME = 22;
 
 type Attachment = {
   root: HTMLElement;
+  /** Étape affichée, ou étape visée quand la voiture est en route. */
+  onPlace: (section: number, moving: boolean) => void;
   /** Projet à mettre en avant : la voiture entre dans son virage, ou le pointeur est sur sa pastille. */
   onPick: (index: number) => void;
   /** Le contexte WebGL est perdu : la page continue sans la 3D. */
@@ -52,6 +56,9 @@ type Trip = {
   waiting: boolean;
 };
 
+/** Trajet lancé par le bouton du téléphone : c'est lui qui fait défiler la page, jusqu'à `to`. */
+type Leg = { section: number; from: number; to: number; progress: number; duration: number };
+
 type Moment = { section: number; travel: number; plan: number };
 
 /**
@@ -61,6 +68,11 @@ type Moment = { section: number; travel: number; plan: number };
 const HOME_REST = 0.06;
 /** La caméra plonge vers le virage survolé quand la voiture en est à ce temps (s). */
 const DIVE_AHEAD = 0.4;
+/** Téléphone : temps passé devant l'écran géant avant de glisser vers les captures, puis durée du glissement (s). */
+const SCREEN_TIME = 6;
+const GLIDE_TIME = 2.5;
+/** Téléphone : durée du mouvement de caméra autour du tour complet (s). */
+const ORBIT_TIME = 14;
 /** Attente la plus longue du premier clip une fois la voiture prête (ms). */
 const FIRST_CLIP_WAIT = 1500;
 /** Passé ce délai depuis l'arrivée sur la page, le circuit du hot lap attend un moment calme (ms). */
@@ -504,7 +516,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   });
 
   /** Branche la scène sur la page d'accueil affichée. */
-  const attach = ({ root, onPick, onLost }: Attachment): StageHandle => {
+  const attach = ({ root, onPlace, onPick, onLost }: Attachment): StageHandle => {
     const controller = new AbortController();
     const { signal } = controller;
     const find = (selector: string) => {
@@ -643,6 +655,55 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       flight.duration = clamp(1.15 + flight.from.target.distanceTo(target) * 0.045, 1.2, 2.1);
       flight.waiting = false;
     };
+
+    /* ——— Téléphone : avancer au bouton ——— */
+    const guided = window.matchMedia(GUIDED);
+    let leg: Leg | null = null;
+    /** Temps passé à l'étape affichée (s). */
+    let stay = 0;
+    let placeKey = '';
+    const scrollRoom = (section: number) => bounds[section].hold * bounds[section].height;
+    const driveTo = (section: number, top = bounds[section].top) => {
+      const from = window.scrollY;
+      const screens = Math.abs(top - from) / height;
+      leg = { section, from, to: top, progress: 0, duration: clamp(1.4 + screens * 0.6, 0.6, 3.4) };
+    };
+    /** Fait avancer le trajet en cours ; à l'arrêt, montre l'écran du virage puis ses captures. */
+    const guide = (elapsed: number) => {
+      const seconds = Math.min(elapsed, 0.5);
+      if (leg) {
+        leg.progress = calm ? 1 : leg.progress + seconds / leg.duration;
+        scrollToNow(mix(leg.from, leg.to, ease(leg.progress)));
+        if (leg.progress >= 1) leg = null;
+        stay = 0;
+        return;
+      }
+      if (!guided.matches || trip) {
+        stay = 0;
+        return;
+      }
+      const { section, travel } = momentAt(readScroll());
+      if (travel > 0.001) {
+        // Entre deux étapes (rotation de l'écran, adresse restaurée) : le doigt ne peut pas en sortir, la voiture si.
+        if (travel > 0.5) driveTo(section + 1);
+        else driveTo(section, bounds[section].top + scrollRoom(section));
+        return;
+      }
+      if (calm || section === 0 || section === FINISH) return;
+      stay += seconds;
+      const reveal = section === TOUR ? stay / ORBIT_TIME : ease((stay - SCREEN_TIME) / GLIDE_TIME);
+      const top = bounds[section].top + clamp(reveal) * scrollRoom(section);
+      if (top > window.scrollY + 0.5) scrollToNow(top);
+    };
+    const reportPlace = () => {
+      const section = leg?.section ?? momentAt(readScroll()).section;
+      const moving = leg !== null || trip !== null;
+      const key = `${section},${moving}`;
+      if (key === placeKey) return;
+      placeKey = key;
+      onPlace(section, moving);
+    };
+
     document.addEventListener(
       'click',
       (event) => {
@@ -652,8 +713,15 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         const section = sections.find((s) => `#${s.id}` === hash);
         if (!section) return;
         event.preventDefault();
+        const advancing = link?.dataset.stage === 'advance';
+        if (advancing && (leg || trip)) return;
         // L'état du routeur est conservé, pour que le bouton Retour du navigateur continue de marcher.
         window.history.pushState(window.history.state, '', hash);
+        if (advancing) {
+          driveTo(sections.indexOf(section));
+          return;
+        }
+        leg = null;
         void travelTo(section).then(() => {
           section.tabIndex = -1;
           section.focus({ preventScroll: true });
@@ -765,6 +833,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         race.render(frame, dt, view, { width, height, canvasHeight, narrow }, player.pose(), player.lit());
         return;
       }
+      if (!root.dataset.reading) guide(elapsed);
+      else leg = null;
+      reportPlace();
       const goal = readScroll();
       // Un projet est ouvert par-dessus : une fois en place, la scène se met en pause.
       if (root.dataset.reading && drawnKey && !trip && Math.abs(goal - position) < 1e-3) {

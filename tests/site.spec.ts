@@ -345,6 +345,67 @@ test.describe('animations réduites', () => {
   });
 });
 
+test.describe('avancer au bouton sur téléphone', () => {
+  test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+
+  const bar = (page: Page) => page.getByRole('navigation', { name: 'Avancer sur le circuit' });
+
+  test('le bouton mène de virage en virage et son texte suit', async ({ page }) => {
+    test.setTimeout(60_000);
+    await openHome(page);
+    const heading = (name: string) => page.getByRole('heading', { level: 2, name, exact: true });
+
+    // Le doigt ne fait plus défiler la page.
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).toBe('hidden');
+
+    await bar(page).getByRole('link', { name: 'Démarrer le tour' }).tap();
+    await expect(bar(page).getByRole('link', { name: 'En route…' })).toBeVisible();
+    await expect(bar(page).getByRole('link', { name: 'Vers Lactiscan' })).toBeVisible({ timeout: 15_000 });
+    await expect(heading('DAStv')).toBeInViewport();
+    await expect(page).toHaveURL(/\/#dastv$/);
+
+    await bar(page).getByRole('link', { name: 'Vers Lactiscan' }).tap();
+    await expect(bar(page).getByRole('link', { name: 'Vers AC Paddock' })).toBeVisible({ timeout: 15_000 });
+    await expect(heading('Lactiscan')).toBeInViewport();
+
+    await bar(page).getByRole('link', { name: 'Étape précédente' }).tap();
+    await expect(bar(page).getByRole('link', { name: 'Vers Lactiscan' })).toBeVisible({ timeout: 15_000 });
+    await expect(heading('DAStv')).toBeInViewport();
+  });
+
+  test('à l’arrivée, les crédits s’affichent et le bouton propose un nouveau tour', async ({ page }) => {
+    await page.goto('/#tour');
+    await expect(page.locator('footer')).toBeHidden();
+    await bar(page).getByRole('link', { name: 'Franchir l’arrivée' }).tap({ timeout: 20_000 });
+    const again = bar(page).getByRole('link', { name: 'Refaire un tour' });
+    await expect(again).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('footer')).toBeInViewport({ ratio: 1 });
+    await again.tap();
+    await expect(bar(page).getByRole('link', { name: 'Démarrer le tour' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
+  });
+
+  test('chaque étape tient dans l’écran, au-dessus du bouton', async ({ page }) => {
+    for (const [width, height] of [[390, 664], [375, 553], [360, 640]]) {
+      await page.setViewportSize({ width, height });
+      await openHome(page);
+      const layout = await page.evaluate(() => {
+        const limit = window.innerHeight - 62;
+        return Array.from(document.querySelectorAll<HTMLElement>('main > section > div')).map((stage) => {
+          const boxes = Array.from(stage.querySelectorAll<HTMLElement>('a, button, h1, h2')).filter((el) => el.offsetParent);
+          const top = stage.getBoundingClientRect().top;
+          return {
+            id: stage.parentElement?.id,
+            above: Math.min(...boxes.map((el) => el.getBoundingClientRect().top - top)) >= 60,
+            below: Math.max(...boxes.map((el) => el.getBoundingClientRect().bottom - top)) <= limit,
+          };
+        });
+      });
+      expect(layout.filter(({ above, below }) => !above || !below), `${width}x${height}`).toEqual([]);
+    }
+  });
+});
+
 test.describe('menu mobile', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
