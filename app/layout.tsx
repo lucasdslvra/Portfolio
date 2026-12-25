@@ -88,11 +88,12 @@ export const metadata: Metadata = {
     description,
   },
   robots: {
-    // Pour tous les moteurs, pas seulement Google : extraits et images d'aperçu sans limite.
+    // Pour tous les moteurs : extraits sans limite, mais aucune vignette (Google choisissait une capture de projet).
+    // Les partages de lien (Discord, Teams…) utilisent openGraph, sans rapport avec ce réglage.
     index: true,
     follow: true,
     'max-video-preview': -1,
-    'max-image-preview': 'large',
+    'max-image-preview': 'none',
     'max-snippet': -1,
   },
   themeColor: '#FFFFFF',
