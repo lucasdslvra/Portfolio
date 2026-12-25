@@ -349,6 +349,11 @@ test('les moteurs de recherche ont tout sans JavaScript', async ({ request }) =>
   for (const slug of ['acpaddock', 'customlinux', 'dastv', 'lactiscan', 'mrveto', 'spotifystats', 'stage']) {
     expect(html).toContain(`id="projet-${slug}"`);
   }
+  // Aucune capture de projet dans les données structurées, elle deviendrait la vignette du site.
+  const jsonLd = html.match(/<script type="application\/ld\+json">.*?<\/script>/g) ?? [];
+  expect(jsonLd).toHaveLength(2);
+  expect(jsonLd.join('')).toContain('/og-square.png');
+  expect(jsonLd.join('')).not.toContain('/images/');
   expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: https://ldasilveira.fr/sitemap.xml');
   expect(await (await request.get('/sitemap.xml')).text()).toMatch(/<lastmod>\d{4}-\d\d-\d\dT/);
 });
