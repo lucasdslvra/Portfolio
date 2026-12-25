@@ -72,7 +72,10 @@ export const personJsonLd = {
   ],
 };
 
-/** Les projets de la page, chacun à l'adresse de son volet. */
+/**
+ * Les projets de la page, chacun à l'adresse de son volet. Sans leurs captures : Google en prenait une
+ * comme vignette du site, au lieu de primaryImageOfPage.
+ */
 export const projectsJsonLd = (projects: ProjectSummary[]) => ({
   '@context': 'https://schema.org',
   '@graph': projects.map((project) => ({
@@ -82,7 +85,6 @@ export const projectsJsonLd = (projects: ProjectSummary[]) => ({
     url: `${SITE_URL}/${project.href}`,
     datePublished: project.date.slice(0, 10),
     inLanguage: 'fr-FR',
-    image: `${SITE_URL}${project.cover}`,
     keywords: project.stack.join(', '),
     genre: project.categoryLabel,
     author: { '@id': `${SITE_URL}/#person` },
