@@ -345,9 +345,8 @@ test.describe('Détail d’un projet', () => {
 test('les moteurs de recherche ont tout sans JavaScript', async ({ request }) => {
   const html = await (await request.get('/')).text();
   expect(html).toContain('<link rel="canonical" href="https://ldasilveira.fr/"/>');
-  expect(html).toMatch(/<meta name="robots" content="index, follow,[^"]*max-image-preview:large/);
-  // Pas de vignette dans Google, mais l'image au nom du site pour les partages de lien.
-  expect(html).toMatch(/<meta name="googlebot" content="index, follow,[^"]*max-image-preview:none/);
+  // Pas de vignette dans les moteurs, mais l'image au nom du site pour les partages de lien.
+  expect(html).toMatch(/<meta name="robots" content="index, follow,[^"]*max-image-preview:none/);
   expect(html).toMatch(/<meta property="og:image" content="https:\/\/ldasilveira\.fr\/opengraph-image\.png/);
   for (const slug of ['acpaddock', 'customlinux', 'dastv', 'lactiscan', 'mrveto', 'spotifystats', 'stage']) {
     expect(html).toContain(`id="projet-${slug}"`);
