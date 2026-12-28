@@ -1,5 +1,5 @@
 import { clamp, mix, smoothstep } from './math';
-import { M, type Track } from './track';
+import { M, N, type Track } from './track';
 import type { Decor } from './types';
 
 /** Demi-largeur de la piste (m). */
@@ -55,3 +55,19 @@ export function trackEdges({ bends, index, step, trackHeight, groundHeight }: Tr
 }
 
 export type TrackEdges = ReturnType<typeof trackEdges>;
+
+/** Un mur de normale `out`, dont le milieu est en (x, z) mètres, donne-t-il sur la piste ? */
+export function facesTrack({ path }: Track) {
+  return (x: number, z: number, out: [number, number, number]) => {
+    let best = Infinity;
+    let facing = 0;
+    for (let i = 0; i < N; i += 6) {
+      const [dx, dz] = [path[i][0] * M - x, path[i][1] * M - z];
+      const d = Math.hypot(dx, dz);
+      if (d >= best) continue;
+      best = d;
+      facing = (dx * out[0] + dz * out[2]) / d;
+    }
+    return best < 70 && facing > 0.6;
+  };
+}

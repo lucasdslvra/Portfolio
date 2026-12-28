@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { TRACK_LENGTH_M } from '../circuit';
 import type { TelemetrySample } from '../telemetry';
 import { clamp, ease, mix, seeded, smoothstep, type Pt } from './math';
-import { blockGeometry, canvasTexture, geometryFrom, gridIndex, hasDarkSeats, mergeStatic, seatTexture, standGeometry } from './meshes';
+import { facesTrack } from './edges';
+import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
+import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE, truss } from './kit';
+import { canvasTexture, geometryFrom, gridIndex, mergeStatic } from './meshes';
+import { buildAtlas, createParts } from './parts';
 import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
 
@@ -15,7 +19,7 @@ type Offset = number | ((k: number) => number);
 type RibbonOptions = { shadow?: boolean; cols?: number; tile?: number; parent?: THREE.Object3D };
 
 /** Tribune de la maquette ; `down` va de 0 (debout) à 1 (rentrée dans le sol). */
-export type Stand = { mesh: THREE.Mesh; x: number; z: number; down: number };
+export type Stand = { mesh: THREE.Mesh; name: string; x: number; z: number; down: number };
 
 export const standard = (color: THREE.ColorRepresentation, roughness = 0.7, envMapIntensity = 0.62) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity });
@@ -125,6 +129,10 @@ export function buildModel(
 
   const ink = standard('#141414', 0.7, 0.35);
   const white = standard('#ffffff', 0.8);
+  /** Tout ce qui est construit : une seule matière, teintée par sommet. */
+  const built = standard('#ffffff', 0.85, 0.7);
+  built.vertexColors = true;
+  built.map = buildAtlas(anisotropy);
   /** Décor immobile, fusionné par matière. */
   const fixed = new THREE.Group();
   scene.add(fixed);
@@ -151,7 +159,15 @@ export function buildModel(
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
     geometry.setAttribute('info', new THREE.BufferAttribute(info, 2));
-    geometry.setIndex(new THREE.BufferAttribute(gridIndex(grid.cols, grid.rows), 1));
+    // Loin de la piste et des écrans, le terrain se confond avec le fond blanc : ces mailles-là ne sont pas dessinées.
+    const faded = (k: number) => info[k * 2 + 1] > 11;
+    const visible: number[] = [];
+    const cells = gridIndex(grid.cols, grid.rows);
+    for (let i = 0; i < cells.length; i += 3) {
+      const [a, b, c] = [cells[i], cells[i + 1], cells[i + 2]];
+      if (!(faded(a) && faded(b) && faded(c))) visible.push(a, b, c);
+    }
+    geometry.setIndex(visible);
     geometry.computeVertexNormals();
     addMesh(scene, geometry, terrainMaterial()).castShadow = false;
   }
@@ -252,7 +268,7 @@ export function buildModel(
         const [x, z] = pushAway(line[i] / M, line[i + 1] / M);
         const y = ground(x, z);
         const k = position.length / 3;
-        position.push(x, y - 0.05, z, x, y + 0.055, z);
+        position.push(x, y - 0.05, z, x, y + 0.036, z);
         if (i < line.length - 2) index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
       }
     }
@@ -282,8 +298,10 @@ export function buildModel(
     const gantry = group(line);
     gantry.position.x = 0.32;
     gantry.scale.setScalar(0.56);
-    for (const s of [-1, 1]) addMesh(gantry, box(0.09, 1.95, 0.09), ink, [0, 0.77, s * 0.68]);
-    addMesh(gantry, box(0.12, 0.2, 1.45), ink, [0, 1.72, 0]);
+    const frame = createParts();
+    for (const s of [-1, 1]) truss(frame, [0, -0.2, s * 0.68], [0, 1.62, s * 0.68], 0.13, '#1c1c1c', 0.018);
+    truss(frame, [0, 1.62, -0.75], [0, 1.62, 0.75], 0.2, '#1c1c1c', 0.022);
+    addMesh(gantry, frame.geometry(), built);
     for (let i = 0; i < 5; i++) {
       const z = (i - 2) * 0.245;
       addMesh(gantry, box(0.13, 0.36, 0.19), ink, [0, 1.44, z]);
@@ -310,45 +328,41 @@ export function buildModel(
     return { min, max };
   };
   {
-    const seats = [false, true].map((dark) => {
-      const material = standard('#ffffff', 0.85, 0.75);
-      material.map = seatTexture(dark, anisotropy);
-      return material;
-    });
     for (const s of decor.stands) {
       const c = Math.cos(s.a);
       const d = Math.sin(s.a);
       const fx = s.x + (c * s.d) / 2;
       const fz = s.z + (d * s.d) / 2;
+      const parts = createParts();
+      // Sièges clairs partout : à cette taille, le damier des vraies tribunes ne serait que du bruit.
+      buildStand(parts, { length: s.l, depth: s.d, foundation: 6, row: lite ? 1.5 : 1.15, dark: false }, MODEL_PALETTE);
       const { max } = groundRange([fx - (d * s.l) / 2, fz + (c * s.l) / 2, fx, fz, fx + (d * s.l) / 2, fz - (c * s.l) / 2]);
-      const mesh = addMesh(scene, standGeometry(s.l, s.d, 8), seats[hasDarkSeats(s.n) ? 1 : 0], [fx / M, max, fz / M]);
+      const mesh = addMesh(scene, parts.geometry(), built, [fx / M, max, fz / M]);
       mesh.scale.set(1 / M, BUILDING_SCALE, 1 / M);
+      // Rangs trop fins pour la carte d'ombres : leurs ombres sont déjà dans les teintes.
+      mesh.receiveShadow = false;
       mesh.rotation.y = Math.atan2(-c, -d);
-      stands.push({ mesh, x: s.x / M, z: s.z / M, down: 0 });
+      stands.push({ mesh, name: s.n, x: s.x / M, z: s.z / M, down: 0 });
     }
   }
   {
-    const roof = standard('#cfd0cf', 0.8);
-    const buildings = group(fixed);
-    buildings.scale.set(1 / M, BUILDING_SCALE, 1 / M);
-    for (const b of decor.build) {
-      if (track.groundDistance(b.p[0] / M, b.p[1] / M) > 5) continue;
+    const shell = { solid: createParts(), glass: createParts() };
+    const onTrack = facesTrack(track);
+    decor.build.forEach((b, i) => {
+      if (track.groundDistance(b.p[0] / M, b.p[1] / M) > 5) return;
       const { min, max } = groundRange(b.p);
-      const top = max / BUILDING_SCALE;
-      addMesh(buildings, blockGeometry(b.p, min / BUILDING_SCALE - 2, top + b.h), b.pit ? white : roof);
-      if (!b.pit) continue;
-      // Bandes noires des stands : garages puis vitrages de l'étage.
-      addMesh(buildings, blockGeometry(b.p, top + 1, top + 4, 0.5), ink);
-      addMesh(buildings, blockGeometry(b.p, top + 7, top + 9.5, 0.5), ink);
-    }
+      const at = { bottom: min / BUILDING_SCALE - 2, ground: max / BUILDING_SCALE, height: b.h };
+      if (b.pit) buildPits(shell, b.p, at, onTrack, MODEL_PALETTE);
+      else buildHouse({ solid: shell.solid, glass: shell.solid }, b.p, at, i, MODEL_PALETTE);
+    });
     for (const bridge of decor.bridges) {
       const [ax, az, bx, bz] = bridge;
-      const length = Math.hypot(bx - ax, bz - az) / M;
-      const deck = group(fixed);
-      deck.position.set((ax + bx) / 2 / M, groundRange(bridge).max + 0.46, (az + bz) / 2 / M);
-      deck.rotation.y = -Math.atan2(bz - az, bx - ax);
-      addMesh(deck, box(length, 0.05, 0.12), white);
-      for (const s of [-1, 1]) addMesh(deck, box(0.05, 0.9, 0.1), white, [s * (length / 2 - 0.03), -0.47, 0]);
+      // La piste de la maquette est élargie : le tablier est plus haut que le vrai pour laisser passer la voiture.
+      shell.solid.place([(ax + bx) / 2, groundRange(bridge).max / BUILDING_SCALE, (az + bz) / 2], -Math.atan2(bz - az, bx - ax));
+      buildBridge(shell.solid, Math.hypot(bx - ax, bz - az), 8.2, 8, MODEL_PALETTE);
+    }
+    for (const [parts, material] of [[shell.solid, built], [shell.glass, ink]] as const) {
+      addMesh(fixed, parts.geometry(), material).scale.set(1 / M, BUILDING_SCALE, 1 / M);
     }
   }
 
@@ -438,13 +452,14 @@ function buildSpeedBars({ path, at, dir, uOf }: Track, samples: TelemetrySample[
 type Segment = [THREE.Vector3, THREE.Vector3];
 
 /** Arbres de maquette, hors piste et hors champ des écrans (`sightLines`). */
-export function addModelTrees(model: Model, { path }: Track, decor: Decor, sightLines: Segment[], lite: boolean): void {
+export function addModelTrees(model: Model, { path, groundDistance }: Track, decor: Decor, sightLines: Segment[], { lite, anisotropy }: Quality): void {
   const random = seeded(5);
-  const distanceTo = (x: number, z: number, [a, b]: Segment) => {
+  /** Distance au segment, et position le long de lui (0 à 1). */
+  const project = (x: number, z: number, [a, b]: Segment) => {
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const k = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz));
-    return Math.hypot(x - a.x - dx * k, z - a.z - dz * k);
+    return { distance: Math.hypot(x - a.x - dx * k, z - a.z - dz * k), k };
   };
   const finish = new THREE.Vector3(path[0][0], 0, path[0][1]);
   const straight: Segment = [finish, new THREE.Vector3(path[330][0], 0, path[330][1])];
@@ -462,42 +477,56 @@ export function addModelTrees(model: Model, { path }: Track, decor: Decor, sight
   });
 
   const spots: { x: number; z: number; size: number }[] = [];
-  const isFree = (x: number, z: number) => {
-    let distance = 9;
-    for (let i = 0; i < N; i += 12) distance = Math.min(distance, Math.hypot(x - path[i][0], z - path[i][1]));
+  const isFree = (x: number, z: number, gap: number) => {
+    const distance = groundDistance(x, z);
     return (
-      distance >= 1.25 &&
+      distance >= 0.85 &&
       distance <= 4.2 &&
       Math.hypot(x - finish.x, z - finish.z) >= 3.2 &&
-      distanceTo(x, z, straight) >= 3.2 &&
+      project(x, z, straight).distance >= 3.2 &&
       !model.stands.some((s) => Math.hypot(s.x - x, s.z - z) < 1.5) &&
       !buildings.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius) &&
-      !sightLines.some((segment) => distanceTo(x, z, segment) < 3.6) &&
-      !spots.some((s) => Math.hypot(s.x - x, s.z - z) < 0.75)
+      // Au pied de l'écran, un arbre le cacherait ; plus près de la caméra, il passe sous son regard.
+      !sightLines.some((segment) => {
+        const { distance, k } = project(x, z, segment);
+        return distance < mix(2.5, 1.5, smoothstep(0.3, 0.7, k));
+      }) &&
+      !spots.some((s) => Math.hypot(s.x - x, s.z - z) < gap)
     );
   };
-  for (let tries = 0; tries < 4000 && spots.length < (lite ? 120 : 210); tries++) {
+  // D'abord les vrais arbres relevés sur la carte, puis quelques bosquets autour.
+  const total = lite ? 170 : 340;
+  for (let i = 0; i < decor.trees.length && spots.length < total * 0.6; i += 3) {
+    const [x, z] = [decor.trees[i] / M, decor.trees[i + 1] / M];
+    if (isFree(x, z, 0.42)) spots.push({ x, z, size: decor.trees[i + 2] * BUILDING_SCALE * 1.45 });
+  }
+  for (let tries = 0; tries < 3000 && spots.length < total; tries++) {
     const x = (random() - 0.5) * 37;
     const z = (random() - 0.5) * 27;
-    if (isFree(x, z)) spots.push({ x, z, size: 0.55 + random() * 0.6 });
+    const crowd = 2 + Math.floor(random() * 4);
+    for (let k = 0; k < crowd; k++) {
+      const [px, pz] = [x + (random() - 0.5) * 1.5, z + (random() - 0.5) * 1.5];
+      if (isFree(px, pz, 0.5)) spots.push({ x: px, z: pz, size: 0.45 + random() * 0.4 });
+    }
   }
 
-  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.29, lite ? 2 : 3), standard('#e9e8e3', 0.95), spots.length);
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.025, 0.03, 0.5, 6), standard('#cfcdc6'), spots.length);
+  const material = foliageMaterial(anisotropy, 0.75);
   const placed = new THREE.Object3D();
-  spots.forEach(({ x, z, size }, i) => {
-    const y = model.ground(x, z);
-    placed.scale.setScalar(size);
-    placed.position.set(x, y + 0.22 * size, z);
-    placed.updateMatrix();
-    trunks.setMatrixAt(i, placed.matrix);
-    placed.position.y = y + 0.7 * size;
-    placed.scale.set(size, size * 1.12, size);
-    placed.updateMatrix();
-    crowns.setMatrixAt(i, placed.matrix);
+  SPECIES.forEach((species, k) => {
+    // Un pin et un arbre élancé pour trois arbres ronds.
+    const own = spots.filter((_, i) => [0, 1, 0, 2, 0][i % 5] === k);
+    const look = { light: '#ffffff', dark: '#b9b7b1', trunk: '#a9a7a0' };
+    const trees = new THREE.InstancedMesh(treeGeometry(species, look, lite), material, own.length);
+    own.forEach(({ x, z, size }, i) => {
+      placed.position.set(x, model.ground(x, z), z);
+      placed.rotation.y = x * 7 + z * 3;
+      placed.scale.setScalar(size);
+      placed.updateMatrix();
+      trees.setMatrixAt(i, placed.matrix);
+    });
+    trees.castShadow = trees.receiveShadow = true;
+    model.scene.add(trees);
   });
-  crowns.castShadow = trunks.castShadow = crowns.receiveShadow = true;
-  model.scene.add(crowns, trunks);
 }
 
 /** Fusionne le décor immobile, une fois tout en place. */

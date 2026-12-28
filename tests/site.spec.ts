@@ -381,6 +381,73 @@ test.describe('animations réduites', () => {
   });
 });
 
+test.describe('la souris fait avancer sur ordinateur', () => {
+  // Petite fenêtre pour aller plus vite sans carte graphique.
+  test.use({ viewport: { width: 900, height: 640 } });
+
+  const cursor = (page: Page) => page.locator('[data-stage="cursor"]');
+  const disc = (page: Page) => cursor(page).locator('> :first-child');
+  /** Un endroit de la scène sans lien ni texte. */
+  const scene = [620, 480] as const;
+
+  test('un clic mène au virage suivant, la molette ne défile plus', async ({ page }) => {
+    test.setTimeout(60_000);
+    await openHome(page);
+    await page.mouse.move(...scene);
+    await expect(disc(page)).toBeVisible();
+    await expect(cursor(page)).toHaveText('Démarrer le tour');
+    await page.mouse.wheel(0, 900);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+    await page.mouse.click(...scene);
+    await expect(cursor(page)).toHaveText('En route…');
+    await expect(cursor(page)).toHaveText('Vers Lactiscan', { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/#dastv$/);
+    await expect(page.getByRole('heading', { level: 2, name: 'DAStv' })).toBeInViewport();
+
+    // Une fenêtre redimensionnée reste à la même étape.
+    await page.setViewportSize({ width: 860, height: 760 });
+    await expect(page.getByRole('heading', { level: 2, name: 'DAStv' })).toBeInViewport({ ratio: 1 });
+    await expect(cursor(page)).toHaveText('Vers Lactiscan');
+  });
+
+  test('le curseur s’efface sur un vrai bouton, qui garde son rôle', async ({ page }) => {
+    await page.goto('/#dastv');
+    await expect(page.locator('[data-state="ready"]')).toBeAttached({ timeout: 20_000 });
+    await page.mouse.move(...scene);
+    await expect(disc(page)).toBeVisible();
+    const read = page.locator('#dastv').getByRole('link', { name: 'Lire le projet' });
+    await read.hover();
+    await expect(disc(page)).toBeHidden();
+    await read.click();
+    await expect(page).toHaveURL(/\/#projet-dastv$/);
+    await expect(disc(page)).toBeHidden();
+  });
+
+  test('les flèches du clavier avancent et reculent', async ({ page }) => {
+    test.setTimeout(60_000);
+    await openHome(page);
+    await page.keyboard.press('ArrowDown');
+    await expect(cursor(page)).toHaveText('Vers Lactiscan', { timeout: 20_000 });
+    await page.keyboard.press('ArrowUp');
+    await expect(cursor(page)).toHaveText('Démarrer le tour', { timeout: 20_000 });
+    await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
+  });
+
+  test('à l’arrivée, « C’est reparti pour un tour » remonte tout en haut', async ({ page }) => {
+    await page.goto('/#contact');
+    await expect(page.locator('[data-state="ready"]')).toBeAttached({ timeout: 20_000 });
+    await expect(page.locator('footer')).toBeInViewport({ ratio: 1, timeout: 15_000 });
+    await page.mouse.move(...scene);
+    await expect(disc(page)).toBeHidden();
+    await page.getByRole('link', { name: 'C’est reparti pour un tour' }).click();
+    await expect(page).toHaveURL(/\/#accueil$/);
+    await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+});
+
 test.describe('avancer au bouton sur téléphone', () => {
   test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
 

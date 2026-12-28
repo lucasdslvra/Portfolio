@@ -1,0 +1,150 @@
+/* La souris devient le bouton « avancer » : un disque rouge, comme les pastilles des virages, et son texte à côté. */
+.cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 120ms, visibility 120ms;
+}
+
+[data-cursor='button'] > .cursor {
+  visibility: visible;
+  opacity: 1;
+}
+
+.disc {
+  position: absolute;
+  left: -30px;
+  top: -30px;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--red);
+  color: #fff;
+  transform: scale(0.4);
+  transition: transform 220ms var(--ease-zoom), background-color 200ms;
+}
+
+[data-cursor='button'] > .cursor .disc {
+  transform: none;
+}
+
+/* Avant le premier départ, une onde invite à cliquer. */
+.disc::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--red);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.cursor[data-first='true'][data-moving='false'] .disc::before {
+  animation: call 2.2s ease-out infinite;
+}
+
+@keyframes call {
+  0% {
+    opacity: 0.7;
+    transform: none;
+  }
+
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+.arrow {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  transition: transform 220ms var(--ease-zoom);
+}
+
+.label {
+  position: absolute;
+  left: 40px;
+  top: -18px;
+  height: 36px;
+  padding: 0 14px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 36px;
+  white-space: nowrap;
+  transition: opacity 150ms;
+}
+
+.cursor[data-side='left'] .label {
+  left: auto;
+  right: 40px;
+}
+
+/* En route : l'anneau se remplit avec le trajet (--progress, posé par lib/scene/stage.ts). */
+.ring {
+  position: absolute;
+  inset: -6px;
+  width: 72px;
+  height: 72px;
+  max-width: none;
+  fill: none;
+  stroke: var(--red);
+  stroke-width: 4;
+  opacity: 0;
+  transform: rotate(-90deg);
+  transition: opacity 200ms;
+}
+
+.ring circle {
+  stroke-dasharray: 1;
+  stroke-dashoffset: calc(1 - var(--progress, 0));
+}
+
+.cursor[data-moving='true'] .disc {
+  background: var(--ink);
+}
+
+.cursor[data-moving='true'] .ring {
+  opacity: 1;
+}
+
+/* Sur du texte : un point, pour ne pas cacher ce qu'on lit. */
+[data-cursor='button'] > .cursor[data-small='true'] .disc {
+  transform: scale(0.36);
+}
+
+.cursor[data-small='true'] .label {
+  opacity: 0;
+}
+
+[data-cursor='button'] > .cursor[data-pressed='true']:not([data-small='true']) .disc {
+  transform: scale(0.86);
+}
+
+.cursor[data-pressed='true'] .arrow {
+  transform: translateX(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor,
+  .cursor * {
+    transition: none;
+  }
+
+  .cursor[data-first='true'][data-moving='false'] .disc::before {
+    animation: none;
+  }
+}
