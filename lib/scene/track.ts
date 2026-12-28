@@ -1,18 +1,24 @@
 import { TELEMETRY_LINE_OFFSET_M, TRACK, TRACK_LENGTH_M } from '../circuit';
 import { pathPoints } from '../geometry';
-import { clamp, mix, type Pt } from './math';
+import { LEFT_KERBS, RIGHT_KERBS } from './kerbs';
+import { clamp, mix, smoothLoop, type Pt } from './math';
+import { LINE_OFFSET, TELEMETRY_SHIFT } from './racingLine';
 
 /** Points répartis régulièrement sur le tour. Une position `u` va de 0 à N. */
 export const N = 2400;
 /** Mètres par unité de la maquette (1 unité = 20 unités du SVG). */
 export const M = 31.61;
 
-/** Grille du terrain : un point tous les quarts d'unité. */
+/** Grille du terrain : un point tous les quarts d'unité (7,9 m), et une grille deux fois plus fine près de la piste. */
 const GRID = { x: -27.5, z: -22.5, step: 0.25, cols: 221, rows: 181 };
+const FINE_GRID = { x: GRID.x, z: GRID.z, step: GRID.step / 2, cols: GRID.cols * 2 - 1, rows: GRID.rows * 2 - 1 };
+/** Pas des altitudes enregistrées (m), et distance à la piste (m) en deçà de laquelle le terrain est fin. */
+const HEIGHT_STEP = 0.04;
+const FINE_WITHIN = 80;
 
 export type Bend = { start: number; end: number; side: number; peak: number; apex: number };
-/** Vibreur : début, fin, côté, et s'il est à la corde ('inside') ou à l'entrée / sortie ('outside'). */
-export type Kerb = { start: number; end: number; side: number; kind: 'inside' | 'outside' };
+/** Vibreur : début, fin et côté. */
+export type Kerb = { start: number; end: number; side: number };
 
 const index = (i: number) => ((i % N) + N) % N;
 
@@ -109,8 +115,55 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
   };
-  /** Distance de télémétrie (m) → position sur le tour. */
-  const uOf = (distance: number) => ((distance - TELEMETRY_LINE_OFFSET_M) / TRACK_LENGTH_M) * N;
+  /** Distance (m) → position sur le tour, à la seule échelle du tracé : sert à placer le décor. */
+  const evenly = (distance: number) => ((distance - TELEMETRY_LINE_OFFSET_M) / TRACK_LENGTH_M) * N;
+  /** Écart de la trajectoire à l'axe de la piste (m, positif à droite). */
+  const lineAt = (u: number) => smoothLoop(LINE_OFFSET, (u / N) * LINE_OFFSET.length) / 100;
+  const line = blurLoop(
+    path.map(([x, z], i): Pt => {
+      const [dx, dz] = dir(path, i);
+      const offset = lineAt(i) / M;
+      return [x - dz * offset, z + dx * offset];
+    }),
+    2,
+  );
+  const [lineX, lineZ] = [line.map((p) => p[0]), line.map((p) => p[1])];
+  /** Point de la trajectoire à la position `u`. */
+  const linePoint = (u: number): Pt => [smoothLoop(lineX, u), smoothLoop(lineZ, u)];
+
+  // La télémétrie compte les mètres parcourus sur la trajectoire, plus courte que l'axe dans les virages :
+  // la voiture avance ainsi à la vitesse affichée.
+  const FINE = 4;
+  const travelled = cumulative(Array.from({ length: N * FINE + 1 }, (_, i) => linePoint(i / FINE))).map((l) => l * M);
+  const lineLength = travelled[N * FINE];
+  const travelledTo = (u: number) => {
+    const x = index(u) * FINE;
+    const i = Math.floor(x);
+    return Math.floor(u / N) * lineLength + mix(travelled[i], travelled[i + 1], x - i);
+  };
+  const reachedAt = (meters: number) => {
+    const laps = Math.floor(meters / lineLength);
+    const rest = meters - laps * lineLength;
+    let [low, high] = [0, N * FINE];
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if (travelled[middle] <= rest) low = middle;
+      else high = middle;
+    }
+    return laps * N + (low + (rest - travelled[low]) / (travelled[high] - travelled[low])) / FINE;
+  };
+  const scale = lineLength / TRACK_LENGTH_M;
+  /** Recalage de la télémétrie sur la trajectoire (m), voir racingLine.ts. */
+  const shiftAt = (distance: number) => smoothLoop(TELEMETRY_SHIFT, (distance / TRACK_LENGTH_M) * TELEMETRY_SHIFT.length) / 100;
+  /** Distance de télémétrie (m) → position sur le tour : la voiture freine là où le tracé tourne. */
+  const uOf = (distance: number) => reachedAt((distance - TELEMETRY_LINE_OFFSET_M) * scale + shiftAt(distance));
+  /** Inverse de `uOf`. Le recalage varie lentement : quelques passes suffisent. */
+  const distanceOf = (u: number) => {
+    const meters = travelledTo(u);
+    let distance = 0;
+    for (let i = 0; i < 6; i++) distance = (meters - shiftAt(distance)) / scale + TELEMETRY_LINE_OFFSET_M;
+    return distance;
+  };
   /** Position sur le tour → point du SVG des cartes. */
   const svg = (u: number): Pt => {
     const p = at(path, u);
@@ -145,24 +198,63 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     return (b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))) / 100;
   };
 
-  // Terrain précalculé : altitudes (cm), puis distances à la piste (1/20 d'unité).
-  const cells = GRID.cols * GRID.rows;
-  const gridHeights = new Int16Array(terrain, 0, cells);
-  const gridDistances = new Uint8Array(terrain, cells * 2, cells);
-  const sample = (x: number, z: number, grid: ArrayLike<number>) => {
-    const gx = clamp((x - GRID.x) / GRID.step, 0, GRID.cols - 1.001);
-    const gz = clamp((z - GRID.z) / GRID.step, 0, GRID.rows - 1.001);
-    const i = Math.floor(gx);
-    const j = Math.floor(gz);
-    const k = j * GRID.cols + i;
-    return mix(
-      mix(grid[k], grid[k + 1], gx - i),
-      mix(grid[k + GRID.cols], grid[k + GRID.cols + 1], gx - i),
-      gz - j,
-    );
+  // Terrain relevé par l'IGN (RGE ALTI) : une altitude, les écarts à la prédiction par les trois voisins déjà lus,
+  // puis les distances à la piste (1/20 d'unité) sur la grille large.
+  const fine = new Float32Array(FINE_GRID.cols * FINE_GRID.rows);
+  const gridDistances = new Uint8Array(terrain, 2 + fine.length, GRID.cols * GRID.rows);
+  {
+    const { cols } = FINE_GRID;
+    const gaps = new Int8Array(terrain, 2, fine.length);
+    const levels = new Int16Array(fine.length);
+    levels[0] = new DataView(terrain).getInt16(0, true);
+    for (let k = 1; k < levels.length; k++) {
+      const [left, top] = [k % cols > 0, k >= cols];
+      const guess = left && top ? levels[k - 1] + levels[k - cols] - levels[k - cols - 1] : levels[left ? k - 1 : k - cols];
+      levels[k] = guess + gaps[k];
+    }
+    levels.forEach((level, k) => (fine[k] = level * HEIGHT_STEP));
+  }
+  const gridHeights = Float32Array.from({ length: GRID.cols * GRID.rows }, (_, k) => {
+    return fine[Math.floor(k / GRID.cols) * 2 * FINE_GRID.cols + (k % GRID.cols) * 2];
+  });
+  /** Maille de la grille large, assez près de la piste pour être dessinée finement ? */
+  const isFine = (i: number, j: number) =>
+    i >= 0 && j >= 0 && i < GRID.cols - 1 && j < GRID.rows - 1 && (gridDistances[j * GRID.cols + i] / 20) * M < FINE_WITHIN;
+  // Au bord de la zone fine, les points intermédiaires s'alignent sur la maille large voisine : pas de fente.
+  for (let j = 0; j < GRID.rows; j++) {
+    for (let i = 0; i < GRID.cols; i++) {
+      const k = (j * FINE_GRID.cols + i) * 2;
+      if (isFine(i, j) !== isFine(i, j - 1) && i < GRID.cols - 1) fine[k + 1] = (fine[k] + fine[k + 2]) / 2;
+      const below = FINE_GRID.cols;
+      if (isFine(i, j) !== isFine(i - 1, j) && j < GRID.rows - 1) fine[k + below] = (fine[k] + fine[k + 2 * below]) / 2;
+    }
+  }
+  /** Position dans une grille : maille, et avancée dans la maille. */
+  const locate = ({ x: x0, z: z0, step: size, cols, rows }: typeof GRID, x: number, z: number) => {
+    const gx = clamp((x - x0) / size, 0, cols - 1.001);
+    const gz = clamp((z - z0) / size, 0, rows - 1.001);
+    const [i, j] = [Math.floor(gx), Math.floor(gz)];
+    return { i, j, fx: gx - i, fz: gz - j, k: j * cols + i };
   };
-  const groundHeight = (x: number, z: number) => sample(x, z, gridHeights) / 100;
-  const groundDistance = (x: number, z: number) => sample(x, z, gridDistances) / 20;
+  /** Altitude exacte de la facette dessinée sous un point : ce qu'on y pose touche le sol. */
+  const facet = (grid: typeof GRID, heights: ArrayLike<number>, x: number, z: number) => {
+    const { k, fx, fz } = locate(grid, x, z);
+    const [b, c] = [heights[k + 1], heights[k + grid.cols]];
+    if (fx + fz < 1) return heights[k] + fx * (b - heights[k]) + fz * (c - heights[k]);
+    const d = heights[k + grid.cols + 1];
+    return d + (1 - fx) * (c - d) + (1 - fz) * (b - d);
+  };
+  const groundHeight = (x: number, z: number) => {
+    const { i, j } = locate(GRID, x, z);
+    return isFine(i, j) ? facet(FINE_GRID, fine, x, z) : facet(GRID, gridHeights, x, z);
+  };
+  /** Même chose sur la grille large, celle de la maquette. */
+  const mapHeight = (x: number, z: number) => facet(GRID, gridHeights, x, z);
+  const groundDistance = (x: number, z: number) => {
+    const { k, fx, fz } = locate(GRID, x, z);
+    const [a, b, c, d] = [k, k + 1, k + GRID.cols, k + GRID.cols + 1].map((n) => gridDistances[n]);
+    return mix(mix(a, b, fx), mix(c, d, fx), fz) / 20;
+  };
 
   const bends = findBends(bend.map((b) => b / M), step);
   return {
@@ -172,7 +264,11 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     wide,
     at,
     dir,
+    evenly,
     uOf,
+    distanceOf,
+    lineAt,
+    linePoint,
     svg,
     svgPath,
     turn,
@@ -181,10 +277,14 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     bendAt: (u: number) => bend[index(Math.round(u))],
     trackHeight,
     groundHeight,
+    mapHeight,
     groundDistance,
+    /** Altitudes (m) et distances à la piste (1/20 d'unité). */
     grid: { ...GRID, heights: gridHeights, distances: gridDistances },
+    fineGrid: { ...FINE_GRID, heights: fine },
+    isFine,
     bends,
-    kerbs: findKerbs(bends, step),
+    kerbs: findKerbs(step),
   };
 }
 
@@ -211,47 +311,8 @@ function findBends(curvature: number[], step: number): Bend[] {
   return bends;
 }
 
-/** Vibreurs : une marque par pas de bord de piste, réunies en bandes continues. */
-function findKerbs(bends: Bend[], step: number): Kerb[] {
-  const kerbs: Kerb[] = [];
-  for (const side of [-1, 1]) {
-    // 0 : rien, 1 : extérieur, 2 : corde.
-    const marks = new Uint8Array(N);
-    const mark = (from: number, to: number, value: number) => {
-      for (let i = Math.round(from); i <= to; i++) marks[index(i)] = Math.max(marks[index(i)], value);
-    };
-    for (const b of bends) {
-      const length = (b.end - b.start) * step;
-      if (b.side === side) {
-        mark(b.start + (b.apex - b.start) * 0.35, b.apex + (b.end - b.apex) * 0.75, 2);
-      } else {
-        mark(b.end - 20 / step, b.end + Math.min(26 + length * 0.12, 46) / step, 1);
-        if (b.peak > 1 / 150) mark(b.start - 24 / step, b.start + 8 / step, 1);
-      }
-    }
-    // Deux marques séparées de moins de 10 m forment un seul vibreur ; les bouts de moins de 14 m sautent.
-    const first = marks.indexOf(0);
-    let start = -1;
-    let gap = 0;
-    let best = 0;
-    for (let i = 1; i <= N; i++) {
-      const value = i < N ? marks[index(first + i)] : 0;
-      if (value) {
-        if (start < 0) {
-          start = i;
-          best = value;
-        }
-        best = Math.max(best, value);
-        gap = 0;
-      } else if (start >= 0 && (++gap > 10 / step || i === N)) {
-        const end = i - gap;
-        if ((end - start) * step > 14) {
-          kerbs.push({ start: first + start, end: first + end, side, kind: best === 2 ? 'inside' : 'outside' });
-        }
-        start = -1;
-        gap = 0;
-      }
-    }
-  }
-  return kerbs;
+/** Vibreurs du vrai circuit. */
+function findKerbs(step: number): Kerb[] {
+  const on = (side: number) => ([from, to]: readonly [number, number]) => ({ start: from / step, end: to / step, side });
+  return [...LEFT_KERBS.map(on(-1)), ...RIGHT_KERBS.map(on(1))];
 }

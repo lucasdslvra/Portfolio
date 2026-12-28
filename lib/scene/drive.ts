@@ -1,4 +1,4 @@
-import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
+import { TRACK_LENGTH_M } from '../circuit';
 import { LED_COUNT, LED_START_RPM, type Gearbox } from '../telemetry';
 import { HALF_WIDTH, KERB_WIDTH, type TrackEdges } from './edges';
 import type { LapFrame } from './lapData';
@@ -115,8 +115,11 @@ export function createDrive(track: Track, edges: TrackEdges, box: Gearbox) {
     const turning = wanted !== 0 && wanted * steer >= 0;
     steer += clamp(wanted - steer, -STEP * (turning ? 3 : 6), STEP * (turning ? 3 : 6));
 
-    const dirt = smoothstep(HALF_WIDTH + KERB_WIDTH - 0.4, HALF_WIDTH + KERB_WIDTH + HALF_CAR, Math.abs(offset));
-    const gravel = dirt > 0 && edges.inGravel(u, offset);
+    const outside = smoothstep(HALF_WIDTH + KERB_WIDTH - 0.4, HALF_WIDTH + KERB_WIDTH + HALF_CAR, Math.abs(offset));
+    const under = outside ? edges.surfaceAt(u, offset) : 'paved';
+    const gravel = under === 'gravel';
+    // Un dégagement goudronné ou peint accroche comme la piste.
+    const dirt = under === 'paved' ? 0 : outside;
     const surface = mix(1, gravel ? 0.42 : 0.52, dirt);
     const v = Math.abs(speed);
     const v2 = Math.max(v * v, 1);
@@ -222,7 +225,7 @@ export function createDrive(track: Track, edges: TrackEdges, box: Gearbox) {
     frame(): LapFrame {
       const kmh = Math.abs(speed) * 3.6;
       const rpm = kmh * (box.ratio.get(gear) ?? 0);
-      const meters = (index(u) / N) * TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M;
+      const meters = track.distanceOf(index(u));
       return {
         ...pedals,
         speed: kmh,

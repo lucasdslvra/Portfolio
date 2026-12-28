@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
+import { TRACK_LENGTH_M } from '../circuit';
 import { canPreloadMedia } from '../intro';
 import { readGearbox, type Telemetry } from '../telemetry';
 import { blendShots, frameShot, HALF_FOV, zoomOut, type Rect, type Shot } from './camera';
@@ -7,9 +7,12 @@ import { buildCar } from './car';
 import { BRAKING, buildLap } from './lapData';
 import { createDriveSession } from './driveSession';
 import { createDriveSound } from './driveSound';
+import { HALF_WIDTH } from './edges';
 import { createLapPlayer, type LapPlayer } from './lapPlayer';
 import { clamp, ease, hump, mix, type Pt } from './math';
+import { cheapenSoftShadows } from './matte';
 import { addModelTrees, buildModel, freezeModel } from './model';
+import { createPace, whenIdle } from './pace';
 import { createRace } from './race';
 import { createRoam } from './roam';
 import { buildStation, type Airing } from './stations';
@@ -26,8 +29,9 @@ const MOUSE = '(hover: hover) and (pointer: fine)';
 const GUIDED = `${TOUCH}, ${MOUSE}`;
 /** Au-delà de ce saut (en sections), la caméra s'envole au lieu de suivre la piste à toute allure. */
 const JUMP = 1.6;
-/** Durée d'une image au-dessus de laquelle la définition baisse d'un cran (ms) : sous 45 images par seconde. */
-const SLOW_FRAME = 22;
+/** Pixels dessinés à la première image, avant de mesurer ce que la machine tient. */
+const HOME_PIXELS = 4.7e6;
+const RACE_PIXELS = 3.7e6;
 
 type Attachment = {
   root: HTMLElement;
@@ -131,11 +135,6 @@ const stillPage = () => window.matchMedia('(prefers-reduced-motion: reduce)').ma
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 /** Rend la main au navigateur entre deux étapes de la construction. */
 const breathe = () => wait(0);
-const whenIdle = () =>
-  new Promise<void>((resolve) => {
-    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 4000 });
-    else window.setTimeout(resolve, 200);
-  });
 
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -169,11 +168,12 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const lite = !window.matchMedia('(hover: hover) and (pointer: fine)').matches || window.innerWidth < 760;
   const canvas = document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  // Au moins 1,5 sur ordinateur, même sur un écran standard : les écrans et les captures restent nets.
-  let pixelRatio = Math.min(lite ? window.devicePixelRatio : Math.max(window.devicePixelRatio, 1.5), 2);
-  renderer.setPixelRatio(pixelRatio);
+  // Jusqu'à 1,5 sur ordinateur, même sur un écran standard : les écrans et les captures restent nets si la machine suit.
+  const sharpest = Math.min(lite ? window.devicePixelRatio : Math.max(window.devicePixelRatio, 1.5), 2);
+  const paces = { home: createPace(sharpest, HOME_PIXELS), race: createPace(sharpest, RACE_PIXELS) };
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  cheapenSoftShadows();
   renderer.shadowMap.autoUpdate = false;
   const quality: Quality = { lite, anisotropy: renderer.capabilities.getMaxAnisotropy() };
 
@@ -224,8 +224,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const count = stations.length;
   const TOUR = count + 1;
   const FINISH = count + 2;
-  /** Position de la voiture (m) à chaque étape. */
-  const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M - 6];
+  /** Position de la voiture (m) à chaque étape ; à l'arrivée, elle s'arrête juste après la ligne et la passerelle. */
+  const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + track.distanceOf(36 / track.step)];
 
   /** Où la voiture s'est arrêtée pour le tour complet (m) : l'étape, ou plus loin si le replay l'y a menée. */
   let tourCar = stops[TOUR];
@@ -271,22 +271,30 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   let pinVeil = 1;
   const projected = new THREE.Vector3();
 
+  /** Même trajectoire que le hot lap, ramenée à la largeur que cette grosse voiture laisse sur la piste. */
+  const homePoint = (u: number): Pt => {
+    const p = track.at(track.path, u);
+    const t = track.dir(track.path, u, 5);
+    const offset = clamp((track.lineAt(u) / HALF_WIDTH) * 0.1, -0.1, 0.1);
+    return [p[0] - t[1] * offset, p[1] + t[0] * offset];
+  };
+
   /** Conduit la voiture sur la maquette ; `scale` : sa taille par rapport au circuit. */
   const drive = (distance: number, scale: number) => {
     const u = track.uOf(distance);
-    const p = track.at(track.path, u);
-    const t = track.dir(track.path, u, 5);
     const bend = track.bendAt(u);
-    const offset = clamp(bend * 0.2, -0.1, 0.1);
+    const p = homePoint(u);
+    const [behind, ahead] = [homePoint(u - 5), homePoint(u + 5)];
     if (car.group.parent !== scene) {
       scene.add(car.group);
       // Sur la maquette, l'ombre de la voiture est un simple dégradé : celle du décor n'est pas à recalculer.
       car.castShadow(false);
       car.blob.visible = true;
+      car.contact.visible = false;
     }
     car.group.scale.setScalar(scale);
-    car.group.position.set(p[0] - t[1] * offset, model.heightAt(u) + 0.032, p[1] + t[0] * offset);
-    car.group.rotation.set(0, -Math.atan2(t[1], t[0]), model.slopeAt(u));
+    car.group.position.set(p[0], model.heightAt(u) + 0.032, p[1]);
+    car.pose(-Math.atan2(ahead[1] - behind[1], ahead[0] - behind[0]), model.slopeAt(u), 0, 0);
     car.roll(distance / (scale * M), clamp(-bend * 0.3, -0.35, 0.35));
   };
 
@@ -622,10 +630,10 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     const { dress, warm } = stations[first];
     await Promise.race([Promise.all([dress(), stillPage() ? null : warm()]), wait(FIRST_CLIP_WAIT)]);
   };
-  /** S'il reste du temps derrière les feux, le circuit du hot lap se construit là, où sa pause ne se voit pas. */
+  /** S'il reste du temps derrière les feux, le circuit du hot lap se construit là, où il ne gêne personne. */
   const prepareRace = async () => {
     await breathe();
-    if (behindLights() && canPreloadMedia() && performance.now() < RACE_DEADLINE) race.prepare();
+    if (behindLights() && canPreloadMedia() && performance.now() < RACE_DEADLINE) await race.prepareInSteps(breathe);
   };
   const settled = Promise.all([carReady, loadFirst()])
     .then(prepareRace)
@@ -686,16 +694,20 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       pinScale = touch.matches ? clamp(map.offsetHeight / PIN_MAP, 0.75, 1) : 1;
       pinLayer?.style.setProperty('--pin-scale', String(pinScale));
     };
+    /** Applique la définition choisie pour ce qui est à l'écran : l'accueil ou le hot lap. */
+    const sharpen = () => {
+      const ratio = paces[root.dataset.lap ? 'race' : 'home'].ratio(width * canvasHeight);
+      if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+      invalidate();
+    };
     const layout = () => {
       width = document.documentElement.clientWidth;
       height = window.innerHeight;
       narrow = width <= NARROW;
       canvasHeight = host.clientHeight;
       const current = renderer.getSize(new THREE.Vector2());
-      if (current.x !== width || current.y !== canvasHeight || renderer.getPixelRatio() !== pixelRatio) {
-        renderer.setPixelRatio(pixelRatio);
-        renderer.setSize(width, canvasHeight, false);
-      }
+      if (current.x !== width || current.y !== canvasHeight) renderer.setSize(width, canvasHeight, false);
+      sharpen();
       // Sur mobile, le canvas peut dépasser la fenêtre (barre d'adresse) : on garde la même échelle.
       camera.fov = (2 * Math.atan((HALF_FOV * canvasHeight) / height) * 180) / Math.PI;
       camera.aspect = width / canvasHeight;
@@ -967,9 +979,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         root.dataset.lap = 'true';
         document.documentElement.style.overflow = 'hidden';
         for (const { video } of stations) video.pause();
+        sharpen();
       },
       onClose() {
         delete root.dataset.lap;
+        sharpen();
         document.documentElement.style.overflow = '';
         shadowKey = '';
         invalidate();
@@ -980,21 +994,6 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     /* ——— Boucle ——— */
     let request = 0;
     let last = 0;
-    let slowTime = 0;
-    let slowFrames = 0;
-    /** Si les images arrivent trop lentement, on baisse la définition par paliers plutôt que la fluidité. */
-    const watchPace = (now: number) => {
-      if (!last) return;
-      // Une image isolée très longue (chargement, onglet en pause) ne compte pas plus qu'une image lente.
-      slowTime += Math.min(now - last, 100);
-      slowFrames += 1;
-      if (slowFrames < 50 && slowTime < 2000) return;
-      if (slowTime / slowFrames > SLOW_FRAME && pixelRatio > 1) {
-        pixelRatio = Math.max(1, pixelRatio - 0.25);
-        layout();
-      }
-      slowTime = slowFrames = 0;
-    };
     /** Le visiteur a quitté la carte de l'accueil. */
     let away = true;
     /** Accueil : la voiture tourne et met en avant le projet du virage, ou file à celui qu'on survole. */
@@ -1046,7 +1045,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         last = 0;
         return;
       }
-      watchPace(now);
+      if (last && player.view() !== 'board' && paces[player.isOpen() ? 'race' : 'home'].frame(now - last)) sharpen();
       const elapsed = last ? (now - last) / 1000 : 0;
       const dt = Math.min(elapsed, 0.1);
       last = now;
@@ -1146,11 +1145,14 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       }
       if (lite) return;
       await wait(1200);
-      while (!signal.aborted && !race.isReady()) {
+      while (!signal.aborted && !race.isWarm()) {
         await whenIdle();
         const busy = player.isOpen() || trip !== null || document.hidden || Math.abs(readScroll() - position) > 0.001;
-        if (!busy && !signal.aborted) race.prepare();
-        else await wait(900);
+        if (busy || signal.aborted) await wait(900);
+        else {
+          await race.prepareInSteps(whenIdle);
+          await race.warm();
+        }
       }
     };
     void prefetch();
