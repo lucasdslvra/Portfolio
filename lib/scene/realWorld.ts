@@ -105,52 +105,11 @@ function sideways(points: Pt[], i: number): Pt {
 }
 
 /**
- * Trajectoire : la voiture utilise toute la largeur, comme sur la piste. On cherche la ligne de
- * courbure minimale à ±4,6 m de l'axe, d'abord grossièrement puis finement.
- */
-function racingLine({ path, at, dir }: Track): Float64Array {
-  let line: Float64Array | null = null;
-  const weights = [1, -4, 6, -4, 1];
-  for (const [n, iterations] of [[160, 900], [600, 260]]) {
-    const points: Pt[] = [];
-    const normals: Pt[] = [];
-    for (let i = 0; i < n; i++) {
-      const p = at(path, (i * N) / n);
-      const t = dir(path, (i * N) / n);
-      points.push([p[0] * M, p[1] * M]);
-      normals.push([-t[1], t[0]]);
-    }
-    const offsets = new Float64Array(n);
-    if (line) for (let i = 0; i < n; i++) offsets[i] = sampleLoop(line, (i * line.length) / n);
-    for (let r = 0; r < iterations; r++) {
-      for (let i = 0; i < n; i++) {
-        let gradient = 0;
-        for (let j = -2; j <= 2; j++) {
-          const m = (i + j + n) % n;
-          gradient +=
-            weights[j + 2] *
-            ((points[m][0] + normals[m][0] * offsets[m]) * normals[i][0] +
-              (points[m][1] + normals[m][1] * offsets[m]) * normals[i][1]);
-        }
-        offsets[i] = clamp(offsets[i] - gradient * 0.12, -4.6, 4.6);
-      }
-    }
-    line = offsets;
-  }
-  return line ?? new Float64Array(1);
-}
-
-function sampleLoop(values: ArrayLike<number>, x: number): number {
-  const i = Math.floor(x);
-  return mix(values[i % values.length], values[(i + 1) % values.length], x - i);
-}
-
-/**
  * Circuit à l'échelle 1, en mètres, pour les vues Poursuite et Hélico du hot lap. Tracé, altitudes,
  * tribunes, bâtiments, rails et passerelles viennent de relevés cartographiques (decor.json).
  */
 export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, { lite, anisotropy }: Quality) {
-  const { step, path, dir, at, trackHeight, groundHeight, index, uOf, bends, kerbs, grid } = track;
+  const { step, path, dir, at, trackHeight, groundHeight, index, uOf, lineAt, bends, kerbs, grid } = track;
   const { freeWidth, beds, heightAt } = trackEdges(track, decor);
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog('#e4e8e6', 350, 2300);
@@ -365,8 +324,6 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
   };
 
   /* ——— Piste : enrobé, gomme sur la trajectoire, lignes blanches, bas-côtés ——— */
-  const line = racingLine(track);
-  const lineAt = (u: number) => sampleLoop(line, (index(u) * line.length) / N);
   const asphalt = texture(512, 512, (ctx, w) => {
     ctx.fillStyle = '#5b5b5c';
     ctx.fillRect(0, 0, w, w);

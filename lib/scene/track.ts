@@ -1,6 +1,7 @@
 import { TELEMETRY_LINE_OFFSET_M, TRACK, TRACK_LENGTH_M } from '../circuit';
 import { pathPoints } from '../geometry';
-import { clamp, mix, type Pt } from './math';
+import { clamp, mix, sampleLoop, type Pt } from './math';
+import { LINE_OFFSET, TELEMETRY_SHIFT } from './racingLine';
 
 /** Points répartis régulièrement sur le tour. Une position `u` va de 0 à N. */
 export const N = 2400;
@@ -109,8 +110,20 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
   };
-  /** Distance de télémétrie (m) → position sur le tour. */
-  const uOf = (distance: number) => ((distance - TELEMETRY_LINE_OFFSET_M) / TRACK_LENGTH_M) * N;
+  /** Distance (m) → position sur le tour, à la seule échelle du tracé : sert à placer le décor. */
+  const evenly = (distance: number) => ((distance - TELEMETRY_LINE_OFFSET_M) / TRACK_LENGTH_M) * N;
+  /** Recalage de la télémétrie sur le tracé (m), voir racingLine.ts. */
+  const shiftAt = (distance: number) => sampleLoop(TELEMETRY_SHIFT, (distance / TRACK_LENGTH_M) * TELEMETRY_SHIFT.length) / 10;
+  /** Distance de télémétrie (m) → position sur le tour : la voiture tourne là où le tracé tourne. */
+  const uOf = (distance: number) => evenly(distance) + shiftAt(distance) / step;
+  /** Inverse de `uOf`. Le recalage varie lentement : quelques passes suffisent. */
+  const distanceOf = (u: number) => {
+    let distance = 0;
+    for (let i = 0; i < 6; i++) distance = ((u - shiftAt(distance) / step) / N) * TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M;
+    return distance;
+  };
+  /** Écart de la voiture du tour enregistré à l'axe de la piste (m, positif à droite). */
+  const lineAt = (u: number) => sampleLoop(LINE_OFFSET, (u / N) * LINE_OFFSET.length) / 10;
   /** Position sur le tour → point du SVG des cartes. */
   const svg = (u: number): Pt => {
     const p = at(path, u);
@@ -172,7 +185,10 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     wide,
     at,
     dir,
+    evenly,
     uOf,
+    distanceOf,
+    lineAt,
     svg,
     svgPath,
     turn,
@@ -184,7 +200,7 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     groundDistance,
     grid: { ...GRID, heights: gridHeights, distances: gridDistances },
     bends,
-    kerbs: findKerbs(bends, step),
+    kerbs: findKerbs(bends, step, lineAt),
   };
 }
 
@@ -211,8 +227,11 @@ function findBends(curvature: number[], step: number): Bend[] {
   return bends;
 }
 
+/** Écart à l'axe (m) à partir duquel les roues de la voiture dépassent la ligne blanche. */
+const ON_KERB = 5.5;
+
 /** Vibreurs : une marque par pas de bord de piste, réunies en bandes continues. */
-function findKerbs(bends: Bend[], step: number): Kerb[] {
+function findKerbs(bends: Bend[], step: number, lineAt: (u: number) => number): Kerb[] {
   const kerbs: Kerb[] = [];
   for (const side of [-1, 1]) {
     // 0 : rien, 1 : extérieur, 2 : corde.
@@ -229,6 +248,8 @@ function findKerbs(bends: Bend[], step: number): Kerb[] {
         if (b.peak > 1 / 150) mark(b.start - 24 / step, b.start + 8 / step, 1);
       }
     }
+    // Le tour enregistré mord aussi sur des vibreurs hors des virages, comme celui de la ligne droite des stands.
+    for (let i = 0; i < N; i++) if (lineAt(i) * side > ON_KERB) mark(i, i, 1);
     // Deux marques séparées de moins de 10 m forment un seul vibreur ; les bouts de moins de 14 m sautent.
     const first = marks.indexOf(0);
     let start = -1;

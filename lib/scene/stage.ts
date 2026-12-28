@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
+import { TRACK_LENGTH_M } from '../circuit';
 import { canPreloadMedia } from '../intro';
 import { readGearbox, type Telemetry } from '../telemetry';
 import { blendShots, frameShot, HALF_FOV, zoomOut, type Rect, type Shot } from './camera';
@@ -7,6 +7,7 @@ import { buildCar } from './car';
 import { BRAKING, buildLap } from './lapData';
 import { createDriveSession } from './driveSession';
 import { createDriveSound } from './driveSound';
+import { HALF_WIDTH } from './edges';
 import { createLapPlayer, type LapPlayer } from './lapPlayer';
 import { clamp, ease, hump, mix, type Pt } from './math';
 import { addModelTrees, buildModel, freezeModel } from './model';
@@ -225,7 +226,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const TOUR = count + 1;
   const FINISH = count + 2;
   /** Position de la voiture (m) à chaque étape. */
-  const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M - 6];
+  const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + track.distanceOf(-6 / track.step)];
 
   /** Où la voiture s'est arrêtée pour le tour complet (m) : l'étape, ou plus loin si le replay l'y a menée. */
   let tourCar = stops[TOUR];
@@ -277,7 +278,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     const p = track.at(track.path, u);
     const t = track.dir(track.path, u, 5);
     const bend = track.bendAt(u);
-    const offset = clamp(bend * 0.2, -0.1, 0.1);
+    // Même trajectoire que le hot lap, ramenée à la largeur que cette grosse voiture laisse sur la piste.
+    const offset = clamp((track.lineAt(u) / HALF_WIDTH) * 0.1, -0.1, 0.1);
     if (car.group.parent !== scene) {
       scene.add(car.group);
       // Sur la maquette, l'ombre de la voiture est un simple dégradé : celle du décor n'est pas à recalculer.

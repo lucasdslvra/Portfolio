@@ -87,7 +87,7 @@ export function buildStation(
 ) {
   const { scene, ink, white, ground, heightAt } = model;
   const { apex, out } = CORNER_STAGE[project.corner.id];
-  const u = track.uOf(apex);
+  const u = track.evenly(apex);
   const anchor = track.at(track.path, u);
   const base = heightAt(u);
   const length = Math.hypot(...out);
