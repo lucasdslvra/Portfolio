@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { facesTrack, HALF_WIDTH, KERB_WIDTH, trackEdges } from './edges';
 import { clamp, mix, seeded, smoothstep, type Pt } from './math';
+import { PAINTED_STRIPS } from './kerbs';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
 import {
   buildBridge,
@@ -109,7 +110,7 @@ function sideways(points: Pt[], i: number): Pt {
  * tribunes, bâtiments, rails et passerelles viennent de relevés cartographiques (decor.json).
  */
 export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, { lite, anisotropy }: Quality) {
-  const { step, path, dir, at, trackHeight, groundHeight, index, uOf, lineAt, bends, kerbs, grid } = track;
+  const { step, path, dir, at, trackHeight, groundHeight, index, uOf, lineAt, linePoint, bends, kerbs, grid } = track;
   const { freeWidth, beds, heightAt } = trackEdges(track, decor);
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog('#e4e8e6', 350, 2300);
@@ -283,7 +284,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const i = index(whole);
       const hairpin = Math.max(tightest[0][i], tightest[1][i]) > 1 / 55;
       if (stride > 1) u += stride;
-      else u = whole + (hairpin || stride < 1 ? (Math.floor(((u + 0.01) % 1) * 3) + 1) / 3 : 1);
+      else u = whole + (hairpin || stride < 1 ? (Math.floor((u + 0.01 - whole) * 3) + 1) / 3 : 1);
       u = Math.min(to, u);
       out.push(u);
     }
@@ -360,11 +361,24 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const toEnd = (k: number) => Math.min(k, 1 - k) * length;
       const edge = (width: number) => (k: number) => side * (HALF_WIDTH + width * smoothstep(0, 9, toEnd(k)));
       ribbon(start, end, side * HALF_WIDTH, edge(KERB_WIDTH), 0.015, kerbMaterial, { tile: [1, 3], rise: 0.05, step: 0.5 });
+      const middle = index((start + end) / 2);
+      const painted = PAINTED_STRIPS.some((p) => p.side === side && index(middle - p.from / step) < (p.to - p.from) / step);
+      if (painted) continue;
       const paint = (k: number) => {
         const room = Math.min(1.7, Math.max(0.02, freeWidth(mix(start, end, k), side) - 8.7));
         return edge(1.1)(k) + side * room * smoothstep(0, 22, toEnd(k));
       };
       ribbon(start, end, edge(1.1), paint, 0.01, kind === 'inside' ? blue : green, { step: 0.5 });
+    }
+    // Bandes peintes du vrai circuit, seules ou derrière un vibreur.
+    const onKerb = (u: number, side: number) => kerbs.some((k) => k.side === side && index(u - k.start) <= k.end - k.start);
+    for (const { from, to, side, width, color } of PAINTED_STRIPS) {
+      const outer = (k: number) => {
+        const u = mix(from, to, k) / step;
+        const room = Math.min(width + (onKerb(u, side) ? KERB_WIDTH : 0), Math.max(0.02, freeWidth(u, side) - HALF_WIDTH - 1));
+        return side * (HALF_WIDTH + room * smoothstep(0, 12, Math.min(k, 1 - k) * (to - from)));
+      };
+      ribbon(from / step, to / step, side * HALF_WIDTH, outer, 0.008, color === 'blue' ? blue : green, { step: 0.5 });
     }
   }
 
@@ -628,26 +642,30 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       else buildHouse(shell, b.p, at, i, REAL_PALETTE);
     });
   }
+  const deck = 5.6;
+  /** Passerelle de la ligne droite des stands, qui porte les feux du départ : place et hauteur du sol. */
+  let startBridge = { u: 0, ground: trackHeight(0) };
   {
     const banner = standard({
       map: texture(1024, 64, (ctx, w, h) => {
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = '#1b1c1e';
-        ctx.font = `700 46px ${tvFont()}`;
+        ctx.font = `italic 700 54px ${tvFont()}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('MAGNY-COURS', w / 2, h / 2 + 3);
+        ctx.fillText('Magny-Cours', w / 2, h / 2 + 3);
       }, false),
       transparent: true,
       depthWrite: false,
     });
-    const deck = 5.6;
     for (const bridge of decor.bridges) {
       const [ax, az, bx, bz] = bridge;
       const length = Math.hypot(bx - ax, bz - az);
       const cx = (ax + bx) / 2;
       const cz = (az + bz) / 2;
-      const y = Math.max(groundRange(bridge).max, trackHeight(nearest(cx, cz).u));
+      const { u } = nearest(cx, cz);
+      const y = Math.max(groundRange(bridge).max, trackHeight(u));
+      if (Math.min(u, N - u) * step < 60) startBridge = { u, ground: y };
       const angle = -Math.atan2(bz - az, bx - ax);
       shell.solid.place([cx, y, cz], angle);
       buildBridge(shell.solid, length, deck, 6, REAL_PALETTE);
@@ -688,7 +706,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     ribbon(-150 / step, 120 / step, -10.6, -19, 0.02, road, { cols: 2, step: 3 });
   }
 
-  /* ——— Ligne d'arrivée, portique des feux, panneaux de freinage ——— */
+  /* ——— Ligne d'arrivée, feux du départ, panneaux de freinage ——— */
   const place = (u: number, offset: number) => {
     const t = dir(path, u, 14);
     const group = new THREE.Group();
@@ -718,9 +736,6 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     const line = add(group, new THREE.PlaneGeometry(1.7, HALF_WIDTH * 2 - 0.7), painted(standard({ map: checks }), 4), 0, 0.02, 0);
     line.rotation.x = -Math.PI / 2;
     line.castShadow = false;
-    shell.solid.place([group.position.x, group.position.y, group.position.z], group.rotation.y);
-    for (const s of [-1, 1]) truss(shell.solid, [9, -0.5, s * 8.4], [9, 6.6, s * 8.4], 0.7, '#3a3d40');
-    truss(shell.solid, [9, 6.6, -8.8], [9, 6.6, 8.8], 0.8, '#3a3d40');
     const glow = texture(
       64,
       64,
@@ -734,23 +749,47 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       },
       false,
     );
+    // Cinq boîtiers étroits pendus sous la passerelle, un peu à gauche de l'axe, et leur coffret à droite.
+    const rack = place(startBridge.u, 0);
+    rack.position.y = startBridge.ground + deck - 0.75;
+    add(rack, new THREE.BoxGeometry(0.1, 0.1, 5.6), ink, -1.4, 0, 0.2);
+    add(rack, new THREE.BoxGeometry(0.4, 0.45, 0.8), ink, -1.4, -0.27, 2.6);
     for (let i = 0; i < 5; i++) {
-      const z = (i - 2) * 1.35;
+      const z = -0.9 + (i - 2) * 0.62;
       const lamp = new THREE.MeshBasicMaterial({ color: LAMP_OFF, toneMapped: false });
       const halo = new THREE.MeshBasicMaterial({
         map: glow, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false, toneMapped: false, visible: false,
       });
       lights.push({ lamp, halo });
-      add(group, new THREE.BoxGeometry(0.7, 1.7, 0.9), ink, 9, 5.6, z);
-      for (const y of [6, 5.25]) {
-        for (const [radius, material, x] of [[0.29, lamp, 8.64], [0.95, halo, 8.6]] as const) {
-          const disc = add(group, new THREE.CircleGeometry(radius, 20), material, x, y, z);
+      add(rack, new THREE.BoxGeometry(0.3, 1.5, 0.42), ink, -1.4, -0.8, z);
+      for (const y of [-0.27, -0.62, -0.97, -1.32]) {
+        for (const [radius, material, x] of [[0.14, lamp, -1.56], [0.42, halo, -1.6]] as const) {
+          const disc = add(rack, new THREE.CircleGeometry(radius, 16), material, x, y, z);
           disc.rotation.y = -Math.PI / 2;
           disc.castShadow = disc.receiveShadow = false;
         }
       }
     }
   }
+  /** Écart exact du premier rail rencontré en partant de l'axe (m) ; Infinity s'il n'y en a pas. */
+  const barrierAt = (u: number, side: number) => {
+    const [cx, cz] = at(path, u).map((v) => v * M);
+    const t = dir(path, u, 14);
+    const [nx, nz] = [-t[1] * side, t[0] * side];
+    let best = Infinity;
+    for (const l of decor.rails) {
+      for (let i = 0; i + 3 < l.length; i += 2) {
+        const [ax, az] = [l[i] - cx, l[i + 1] - cz];
+        const [ex, ez] = [l[i + 2] - l[i], l[i + 3] - l[i + 1]];
+        const cross = nx * ez - nz * ex;
+        if (Math.abs(cross) < 1e-6) continue;
+        const offset = (ax * ez - az * ex) / cross;
+        const along = (ax * nz - az * nx) / cross;
+        if (offset > 0 && along >= 0 && along <= 1) best = Math.min(best, offset);
+      }
+    }
+    return best;
+  };
   for (const meters of [150, 100, 50]) {
     const face = standard({
       map: texture(
@@ -770,10 +809,17 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     });
     for (const { distance, side } of BRAKING_BOARDS) {
       const u = uOf(distance - meters - 12);
-      const group = place(u, side * Math.min(11.5, freeWidth(u, side) - 0.9));
-      add(group, new THREE.PlaneGeometry(1.35, 1), face, -0.05, 1.45, 0).rotation.y = -Math.PI / 2;
-      add(group, new THREE.BoxGeometry(0.06, 1, 1.35), ink, 0, 1.45, 0);
-      add(group, new THREE.BoxGeometry(0.07, 1.4, 0.07), ink, 0.03, 0.4, 0);
+      // Barrière proche : le panneau tient dessus. Sinon il est posé dans l'herbe, un peu incliné, comme un chevalet.
+      const barrier = barrierAt(u, side);
+      const onBarrier = barrier < 16;
+      const group = place(u, side * (onBarrier ? barrier - 0.4 : HALF_WIDTH + 3.2));
+      if (onBarrier) group.position.y = groundHeight(group.position.x / M, group.position.z / M);
+      const board = new THREE.Group();
+      board.position.y = onBarrier ? 1.52 : 0.5;
+      board.rotation.z = onBarrier ? 0 : -0.16;
+      group.add(board);
+      add(board, new THREE.PlaneGeometry(1.35, 1), face, -0.05, 0, 0).rotation.y = -Math.PI / 2;
+      add(board, new THREE.BoxGeometry(0.06, 1, 1.35), ink, 0, 0, 0);
     }
   }
   /* Mâts d'éclairage le long des tribunes, tour en treillis, postes de commissaires. */
@@ -835,10 +881,8 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     scene,
     /** Position de la voiture sur sa trajectoire (m). */
     carAt(u: number): [number, number, number] {
-      const p = at(path, u);
-      const t = dir(path, u);
-      const offset = lineAt(u);
-      return [p[0] * M - t[1] * offset, trackHeight(u), p[1] * M + t[0] * offset];
+      const [x, z] = linePoint(u);
+      return [x * M, trackHeight(u), z * M];
     },
     /** Allume les `lit` premières colonnes du portique. */
     setLights(lit: number) {

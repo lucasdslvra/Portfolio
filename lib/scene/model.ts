@@ -4,7 +4,7 @@ import type { TelemetrySample } from '../telemetry';
 import { clamp, ease, mix, seeded, smoothstep, type Pt } from './math';
 import { facesTrack } from './edges';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
-import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE, truss } from './kit';
+import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE } from './kit';
 import { canvasTexture, geometryFrom, gridIndex, mergeStatic } from './meshes';
 import { buildAtlas, createParts } from './parts';
 import { M, N, type Track } from './track';
@@ -277,7 +277,7 @@ export function buildModel(
     addMesh(fixed, geometryFrom({ position, index }), rail).receiveShadow = false;
   }
 
-  /* ——— Ligne d'arrivée : damier, portique et feux ——— */
+  /* ——— Ligne d'arrivée : damier ——— */
   const slopeAt = (u: number, h = 6) => Math.atan2(heightAt(u + h) - heightAt(u - h), 2 * h * unit);
   const lamps = standard('#3a0c0d', 0.3);
   lamps.emissive = new THREE.Color('#e5322b');
@@ -293,23 +293,6 @@ export function buildModel(
       for (let j = 0; j < 8; j++) {
         const square = addMesh(line, new THREE.PlaneGeometry(0.06, cell), checks[(i + j) % 2], [(i - 1) * 0.06, 0.037, (j - 3.5) * cell], false);
         square.rotation.x = -Math.PI / 2;
-      }
-    }
-    const gantry = group(line);
-    gantry.position.x = 0.32;
-    gantry.scale.setScalar(0.56);
-    const frame = createParts();
-    for (const s of [-1, 1]) truss(frame, [0, -0.2, s * 0.68], [0, 1.62, s * 0.68], 0.13, '#1c1c1c', 0.018);
-    truss(frame, [0, 1.62, -0.75], [0, 1.62, 0.75], 0.2, '#1c1c1c', 0.022);
-    addMesh(gantry, frame.geometry(), built);
-    for (let i = 0; i < 5; i++) {
-      const z = (i - 2) * 0.245;
-      addMesh(gantry, box(0.13, 0.36, 0.19), ink, [0, 1.44, z]);
-      for (const y of [1.53, 1.36]) {
-        for (const s of [-1, 1]) {
-          const lamp = addMesh(gantry, new THREE.CylinderGeometry(0.062, 0.062, 0.02, 20), lamps, [s * 0.07, y, z], false);
-          lamp.rotation.z = Math.PI / 2;
-        }
       }
     }
   }
@@ -360,6 +343,24 @@ export function buildModel(
       // La piste de la maquette est élargie : le tablier est plus haut que le vrai pour laisser passer la voiture.
       shell.solid.place([(ax + bx) / 2, groundRange(bridge).max / BUILDING_SCALE, (az + bz) / 2], -Math.atan2(bz - az, bx - ax));
       buildBridge(shell.solid, Math.hypot(bx - ax, bz - az), 8.2, 8, MODEL_PALETTE);
+      const [cx, cz] = [(ax + bx) / 2 / M, (az + bz) / 2 / M];
+      const start = at(path, 0);
+      if (Math.hypot(cx - start[0], cz - start[1]) > 2) continue;
+      // Les feux du départ : cinq boîtiers étroits pendus sous la passerelle de la ligne droite des stands.
+      const t = dir(path, 0, 12);
+      const rack = group(fixed);
+      rack.position.set(cx, groundRange(bridge).max + (8.2 - 0.75) * BUILDING_SCALE, cz);
+      rack.rotation.y = -Math.atan2(t[1], t[0]);
+      for (let i = 0; i < 5; i++) {
+        const z = (i - 2) * 0.05 - 0.05;
+        addMesh(rack, box(0.03, 0.14, 0.036), ink, [0, -0.07, z]);
+        for (const y of [-0.035, -0.07, -0.105]) {
+          for (const s of [-1, 1]) {
+            const lamp = addMesh(rack, new THREE.CylinderGeometry(0.014, 0.014, 0.006, 12), lamps, [s * 0.017, y, z], false);
+            lamp.rotation.z = Math.PI / 2;
+          }
+        }
+      }
     }
     for (const [parts, material] of [[shell.solid, built], [shell.glass, ink]] as const) {
       addMesh(fixed, parts.geometry(), material).scale.set(1 / M, BUILDING_SCALE, 1 / M);

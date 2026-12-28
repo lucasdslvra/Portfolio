@@ -16,17 +16,47 @@ const TELEMETRY_LAG = 0.09;
 /** Fin du tour raccordée en douceur au début, quand la lecture boucle (s). */
 const SEAM = 0.3;
 
+/** Nombre de relevés de part et d'autre sur lesquels l'écart à la distance relevée est moyenné (deux secondes et demie). */
+const DRIFT_REACH = 110;
+
+/**
+ * Distances relues sans à-coup, pour un tour qui boucle. Les instants relevés sont irréguliers : d'un relevé au
+ * suivant, la distance avance jusqu'à deux fois trop vite ou trop lentement. On suit donc la vitesse affichée, et
+ * l'écart à la distance relevée n'est rattrapé qu'en moyenne.
+ */
+function steadyDistances(samples: Telemetry['samples'], duration: number): Telemetry['samples'] {
+  const n = samples.length;
+  let run = 0;
+  const driven = samples.map((s, i) => {
+    if (i) run += ((s.speed + samples[i - 1].speed) / 7.2) * (s.t - samples[i - 1].t);
+    return run;
+  });
+  const [first, last] = [samples[0], samples[n - 1]];
+  const lap = run + ((first.speed + last.speed) / 7.2) * (first.t + duration - last.t);
+  let drift = samples.map((s, i) => (s.distance ?? 0) - driven[i]);
+  for (let pass = 0; pass < 2; pass++) {
+    const sums = [0];
+    for (let i = -DRIFT_REACH; i < n + DRIFT_REACH; i++) {
+      const laps = Math.floor(i / n);
+      sums.push(sums[sums.length - 1] + drift[i - laps * n] + laps * (TRACK_LENGTH_M - lap));
+    }
+    drift = drift.map((_, i) => (sums[i + 2 * DRIFT_REACH + 1] - sums[i]) / (2 * DRIFT_REACH + 1));
+  }
+  return samples.map((s, i) => ({ ...s, distance: driven[i] + drift[i] }));
+}
+
 /** Télémétrie du tour complet, lue à n'importe quel instant. */
 export function buildLap(telemetry: Telemetry) {
   const { samples } = telemetry;
   const duration = telemetry.lapTime ?? samples[samples.length - 1].t;
   const ranges = gearRanges(telemetry);
+  const steady = steadyDistances(samples.filter((s) => s.t < duration - SEAM), duration);
   /** Le tour, suivi du début du tour suivant : la voiture passe la ligne sans à-coup. */
   const looped: Telemetry = {
     ...telemetry,
     samples: [
-      ...samples.filter((s) => s.t < duration - SEAM),
-      ...samples
+      ...steady,
+      ...steady
         .filter((s) => s.t >= TELEMETRY_LAG && s.t < 1)
         .map((s) => ({ ...s, t: s.t + duration, distance: (s.distance ?? 0) + TRACK_LENGTH_M })),
     ],
