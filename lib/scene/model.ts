@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TRACK_LENGTH_M } from '../circuit';
 import type { TelemetrySample } from '../telemetry';
 import { clamp, ease, mix, seeded, smoothstep, type Pt } from './math';
-import { crossings, drawFootprints, facesTrack } from './edges';
+import { crossings, drawFootprints, facesTrack, offTrack } from './edges';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
 import { matte, type Surface } from './matte';
 import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE } from './kit';
@@ -490,7 +490,9 @@ function buildSpeedBars({ path, at, dir, uOf }: Track, samples: TelemetrySample[
 type Segment = [THREE.Vector3, THREE.Vector3];
 
 /** Arbres de maquette, hors piste et hors champ des écrans (`sightLines`). */
-export function addModelTrees(model: Model, { path, groundDistance }: Track, decor: Decor, sightLines: Segment[], { lite, anisotropy }: Quality): void {
+export function addModelTrees(model: Model, track: Track, decor: Decor, sightLines: Segment[], { lite, anisotropy }: Quality): void {
+  const { path, groundDistance } = track;
+  const isOff = offTrack(track, decor.rails);
   const random = seeded(5);
   /** Distance au segment, et position le long de lui (0 à 1). */
   const project = (x: number, z: number, [a, b]: Segment) => {
@@ -529,7 +531,8 @@ export function addModelTrees(model: Model, { path, groundDistance }: Track, dec
         const { distance, k } = project(x, z, segment);
         return distance < mix(2.5, 1.5, smoothstep(0.3, 0.7, k));
       }) &&
-      !spots.some((s) => Math.hypot(s.x - x, s.z - z) < gap)
+      !spots.some((s) => Math.hypot(s.x - x, s.z - z) < gap) &&
+      isOff(x * M, z * M)
     );
   };
   // D'abord les vrais arbres relevés sur la carte, puis quelques bosquets autour.

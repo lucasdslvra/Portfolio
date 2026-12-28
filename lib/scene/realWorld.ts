@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { crossings, drawFootprints, facesTrack, HALF_WIDTH, KERB_WIDTH, piersOf, trackEdges } from './edges';
+import { crossings, drawFootprints, facesTrack, HALF_WIDTH, KERB_WIDTH, offTrack, piersOf, railsAcross, trackEdges } from './edges';
 import { clamp, mix, seeded, smoothstep, type Pt } from './math';
 import { BRAKING_SLABS, INFIELD, SAUSAGES, TEETH, type RunoffKind } from './kerbs';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
@@ -88,7 +88,7 @@ function sideways(points: Pt[], i: number): Pt {
  */
 export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, { lite, anisotropy }: Quality, skyUrl: string) {
   const { step, path, dir, at, trackHeight, groundHeight, index, uOf, lineAt, linePoint, bends, kerbs, grid, fineGrid } = track;
-  const { freeWidth, runoffs, heightAt } = trackEdges(track, decor);
+  const { runoffs, heightAt } = trackEdges(track, decor);
   const scene = new THREE.Scene();
   // Brume des rares matières qui ne la calculent pas elles-mêmes (matte.ts) : même teinte, déjà passée par l'étalonnage.
   scene.fog = new THREE.Fog(new THREE.Color(0.7, 0.75, 0.79), 350, 2300);
@@ -590,20 +590,21 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
       });
       add(fixed, geometryFrom({ position, uv, index: indices }), material);
     };
-    /** Poteaux tous les 5 m, puis le grillage qui se recourbe vers la piste. */
+    /** Poteaux tous les 5 m au dos du muret, puis le grillage, dont le haut revient au-dessus de lui. */
     const fence = (points: Pt[], toTrack: number) => {
       const position: number[] = [];
       const uv: number[] = [];
       const indices: number[] = [];
       points.forEach(([x, z], i) => {
-        const [nx, nz] = sideways(points, i);
+        const [nx, nz] = sideways(points, i).map((n) => n * toTrack);
         const y = floorAt(x, z);
-        shell.solid.place([x, y, z]);
-        const lean: [number, number, number] = [nx * toTrack * 0.55, 4.1, nz * toTrack * 0.55];
+        const [px, pz] = [x - nx * 0.22, z - nz * 0.22];
+        shell.solid.place([px, y, pz]);
+        const lean: [number, number, number] = [nx * 0.35, 4.1, nz * 0.35];
         shell.solid.beam([0, 0, 0], [0, 3.3, 0], 0.13, REAL_PALETTE.steel);
         shell.solid.beam([0, 3.3, 0], lean, 0.1, REAL_PALETTE.steel);
-        for (const [dx, h, dz, v] of [[0, 1.05, 0, 0], [0, 3.3, 0, 4.5], [lean[0], lean[1], lean[2], 6.4]]) {
-          position.push(x + dx, y + h, z + dz);
+        for (const [dx, h, dz, v] of [[0, 0.9, 0, 0], [0, 3.3, 0, 4.5], [lean[0], lean[1], lean[2], 6.4]]) {
+          position.push(px + dx, y + h, pz + dz);
           uv.push(i * 10, v);
         }
         if (i === points.length - 1) return;
@@ -661,10 +662,12 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
             fence(part, toTrack);
           } else {
             barrier(part, RAIL, 0.16, rail, 4);
-            for (const [x, z] of part) {
-              shell.solid.place([x, floorAt(x, z), z]);
+            part.forEach(([x, z], k) => {
+              // Poteau au dos de la glissière.
+              const [bx, bz] = sideways(part, k).map((n) => -n * toTrack * 0.15);
+              shell.solid.place([x + bx, floorAt(x, z), z + bz]);
               shell.solid.beam([0, -0.5, 0], [0, 0.92, 0], 0.13, '#70757a');
-            }
+            });
           }
         }
         i = j + 1;
@@ -775,7 +778,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
           const x = end * (length / 2 - 1.1);
           return inStand(cx + x * cos + along * sin, cz - x * sin + along * cos, 1.2);
         });
-      buildBridge(shell.solid, { length, deck: DECK, half, ground, piers: start ? [] : piersOf(length, over), straight }, REAL_PALETTE);
+      buildBridge(shell.solid, { length, deck: DECK, half, ground, piers: start ? [] : piersOf(bridge, over, decor.rails), straight }, REAL_PALETTE);
       if (start) {
         const t = dir(path, start.u, 14);
         const ahead = Math.sign(Math.sin(angle) * t[0] + Math.cos(angle) * t[1]) || 1;
@@ -930,22 +933,9 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
   }
   /** Écart exact du premier rail rencontré en partant de l'axe (m) ; Infinity s'il n'y en a pas. */
   const barrierAt = (u: number, side: number) => {
-    const [cx, cz] = at(path, u).map((v) => v * M);
+    const [x, z] = at(path, u);
     const t = dir(path, u, 14);
-    const [nx, nz] = [-t[1] * side, t[0] * side];
-    let best = Infinity;
-    for (const l of decor.rails) {
-      for (let i = 0; i + 3 < l.length; i += 2) {
-        const [ax, az] = [l[i] - cx, l[i + 1] - cz];
-        const [ex, ez] = [l[i + 2] - l[i], l[i + 3] - l[i + 1]];
-        const cross = nx * ez - nz * ex;
-        if (Math.abs(cross) < 1e-6) continue;
-        const offset = (ax * ez - az * ex) / cross;
-        const along = (ax * nz - az * nx) / cross;
-        if (offset > 0 && along >= 0 && along <= 1) best = Math.min(best, offset);
-      }
-    }
-    return best;
+    return Math.min(...railsAcross(decor.rails, [x * M, z * M], [-t[1] * side, t[0] * side]).filter((d) => d > 0));
   };
   for (const meters of [150, 100, 50]) {
     const face = matte({
@@ -992,19 +982,36 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
       nearest(x, z).distance > 13 &&
       !roads.some((r) => Math.hypot(r.x - x, r.z - z) < r.half + room) &&
       !decor.stands.some((s) => Math.hypot(s.x - x, s.z - z) < s.l / 2 + room);
+    const isOff = offTrack(track, decor.rails);
+    /** Point derrière la barrière, à `room` mètres d'elle et de toute autre ; null s'il n'y a pas la place. */
+    const behindBarrier = (u: number, side: number, room: number): [number, number, number] | null => {
+      const barrier = barrierAt(u, side);
+      if (barrier > 60) return null;
+      const t = dir(path, u, 14);
+      const [cx, cz] = at(path, u);
+      for (let extra = 0; extra < 9; extra++) {
+        const offset = (barrier + room + extra) * side;
+        const [x, z] = [cx * M - t[1] * offset, cz * M + t[0] * offset];
+        const clear = Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4).every((angle) =>
+          railsAcross(decor.rails, [x, z], [Math.cos(angle), Math.sin(angle)]).every((d) => d < 0 || d > room * 0.8),
+        );
+        if (clear && free(x, z, room / 2) && isOff(x, z)) return [x, floorAt(x, z), z];
+      }
+      return null;
+    };
     for (let meters = -195; meters <= 260; meters += 65) {
       const u = index(meters / step);
-      const [x, y, z] = pointAt(u, freeWidth(u, 1) + 3);
-      if (!free(x, z, 0.5)) continue;
-      solid.place([x, y, z], turned(u, 1));
+      const spot = behindBarrier(u, 1, 1.5);
+      if (!spot) continue;
+      solid.place(spot, turned(u, 1));
       buildMast(solid, 17, REAL_PALETTE);
     }
     for (const b of bends) {
       if (b.peak < 1 / 220) continue;
       const u = index(b.start - 12 / step);
-      const [x, y, z] = pointAt(u, -b.side * (freeWidth(u, -b.side) + 5));
-      if (!free(x, z, 2)) continue;
-      solid.place([x, y + 0.2, z], turned(u, -b.side));
+      const spot = behindBarrier(u, -b.side, 3);
+      if (!spot) continue;
+      solid.place([spot[0], spot[1] + 0.2, spot[2]], turned(u, -b.side));
       buildMarshalPost(solid, REAL_PALETTE);
     }
     // Tour de télévision près des tribunes J et K, visible sur les vidéos embarquées.

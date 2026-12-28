@@ -85,11 +85,51 @@ export function crossings({ path }: Track, [ax, az, bx, bz]: number[]) {
   });
 }
 
-/** Piles d'une passerelle : de part et d'autre de la piste, puis au milieu des longues travées. */
-export function piersOf(length: number, over: { along: number }[]): number[] {
-  const beside = over.flatMap(({ along }) => [along - 10.6, along + 10.6]).sort((a, b) => a - b);
-  const inside = beside.filter((at) => Math.abs(at) < length / 2 - 6);
-  const spans = inside.slice(1).flatMap((at, i) => (at - inside[i] > 34 ? [(at + inside[i]) / 2] : []));
+/** Distances (m) où la droite partant de `from` dans la direction `towards` coupe les barrières ; négatives derrière elle. */
+export function railsAcross(rails: number[][], [x, z]: [number, number], [dx, dz]: [number, number]): number[] {
+  const out: number[] = [];
+  for (const l of rails) {
+    for (let i = 0; i + 3 < l.length; i += 2) {
+      const [ax, az] = [l[i] - x, l[i + 1] - z];
+      const [ex, ez] = [l[i + 2] - l[i], l[i + 3] - l[i + 1]];
+      const cross = dx * ez - dz * ex;
+      if (Math.abs(cross) < 1e-6) continue;
+      const along = (ax * dz - az * dx) / cross;
+      if (along >= 0 && along <= 1) out.push((ax * ez - az * ex) / cross);
+    }
+  }
+  return out;
+}
+
+/** Un point (x, z), en mètres, est-il hors du circuit, avec une barrière entre lui et la piste ? */
+export function offTrack({ path }: Track, rails: number[][]) {
+  return (x: number, z: number) => {
+    let best = Infinity;
+    let towards: [number, number] = [0, 0];
+    for (let i = 0; i < N; i += 4) {
+      const [dx, dz] = [path[i][0] * M - x, path[i][1] * M - z];
+      const d = Math.hypot(dx, dz);
+      if (d < best) [best, towards] = [d, [dx / d, dz / d]];
+    }
+    return railsAcross(rails, [x, z], towards).some((d) => d > 0 && d < best);
+  };
+}
+
+/** Piles d'une passerelle : derrière les barrières de part et d'autre de la piste, puis au milieu des longues travées. */
+export function piersOf([ax, az, bx, bz]: number[], over: { along: number }[], rails: number[][]): number[] {
+  const length = Math.hypot(bx - ax, bz - az);
+  const walls = railsAcross(rails, [(ax + bx) / 2, (az + bz) / 2], [(bx - ax) / length, (bz - az) / length]);
+  const beside = over
+    .flatMap(({ along }) => [-1, 1].map((side) => {
+      const barrier = Math.min(...walls.map((wall) => (wall - along) * side).filter((d) => d > HALF_WIDTH));
+      return along + side * Math.max(10.6, barrier < 30 ? barrier + 1.2 : 0);
+    }))
+    .sort((a, b) => a - b);
+  const inside = beside.filter((at) => Math.abs(at) < length / 2 - 4);
+  const spans = inside.slice(1).flatMap((at, i) => {
+    const overTrack = over.some(({ along }) => along > inside[i] && along < at);
+    return at - inside[i] > 34 && !overTrack ? [(at + inside[i]) / 2] : [];
+  });
   return [...inside, ...spans];
 }
 
