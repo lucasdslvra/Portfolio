@@ -10,7 +10,7 @@ export const SPECIES: Species[] = ['round', 'tall', 'pine'];
  * Feuillage : une texture de petites feuilles découpées, sur des cartes. Moitié gauche : touffe de feuilles ;
  * moitié droite : branche de pin. Le coin en bas à gauche est plein, pour le tronc.
  */
-function leafTexture(anisotropy: number): THREE.CanvasTexture {
+export function leafTexture(anisotropy: number): THREE.CanvasTexture {
   const random = seeded(31);
   return canvasTexture(
     512,
@@ -49,15 +49,17 @@ type Look = { light: string; dark: string; trunk: string };
 
 /** Matière commune à toutes les espèces. Au loin, les feuilles gardent leur densité au lieu de s'effacer. */
 export function foliageMaterial<T extends THREE.Material>(
-  anisotropy: number,
+  leaves: THREE.Texture,
   create: (options: { map: THREE.Texture; vertexColors: boolean; alphaTest: number; side: THREE.Side }) => T,
 ): T {
   const material = create({
-    map: leafTexture(anisotropy),
+    map: leaves,
     vertexColors: true,
     alphaTest: 0.42,
     side: THREE.DoubleSide,
   });
+  // dFdx : à demander explicitement sur les vieux navigateurs, en WebGL 1.
+  Object.assign(material, { extensions: { derivatives: true } });
   const lit = material.onBeforeCompile;
   const key = material.customProgramCacheKey();
   material.customProgramCacheKey = () => `${key}-foliage`;

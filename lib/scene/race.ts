@@ -5,13 +5,14 @@ import type { CarPose } from './drive';
 import type { LapFrame } from './lapData';
 import { clamp, wrapAngle } from './math';
 import { whenIdle } from './pace';
+import { createRaceEffects } from './raceEffects';
 import { buildRealWorld, type RealWorld } from './realWorld';
 import type { Track } from './track';
 import type { Decor, Quality } from './types';
 
 export type RaceView = 'chase' | 'heli';
 /** Morceaux de décor envoyés d'un coup à la carte graphique. */
-const WARM_BATCH = 8;
+const WARM_BATCH = 3;
 
 type RaceViewport = Viewport & { canvasHeight: number; narrow: boolean };
 
@@ -19,7 +20,7 @@ type RaceViewport = Viewport & { canvasHeight: number; narrow: boolean };
  * Hot lap en 3D : la voiture sur sa trajectoire, caméra derrière elle ou en hélicoptère, tout en mètres.
  * Le circuit à l'échelle 1 n'est construit qu'à la première ouverture (ou au calme, voir `prepare`).
  */
-export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, car: Car, quality: Quality) {
+export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, car: Car, quality: Quality, sky: string) {
   const camera = new THREE.PerspectiveCamera(50, 1, 0.3, 4000);
   let world: RealWorld | null = null;
   /** Le circuit est déjà sur la carte graphique, ou à l'écran. */
@@ -28,13 +29,15 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
   /** Position lissée de la caméra ; null : à replacer d'un coup derrière la voiture. */
   let rig: { yaw: number; y: number; lean: number; dip: number } | null = null;
 
+  const effects = createRaceEffects(renderer, quality.lite);
   const withToneMapping = (run: () => void) => {
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // L'étalonnage : voir realism.ts.
+    renderer.toneMapping = THREE.CustomToneMapping;
     run();
     renderer.toneMapping = THREE.NoToneMapping;
   };
   /** Construction en cours, étape par étape. */
-  const building = buildRealWorld(renderer, track, decor, quality);
+  const building = buildRealWorld(renderer, track, decor, quality, sky);
   /** Avance d'une étape ; vrai quand le circuit est prêt. */
   const build = () => {
     if (world) return true;
@@ -45,6 +48,7 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
     withToneMapping(() => {
       for (const part of [scene, car.group]) void renderer.compileAsync(part, camera, scene).catch(() => undefined);
     });
+    void effects.compile().catch(() => undefined);
     return true;
   };
   const prepare = (): RealWorld => {
@@ -84,7 +88,8 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
         mesh.frustumCulled = false;
       }
       const { needsUpdate } = renderer.shadowMap;
-      renderer.shadowMap.needsUpdate = false;
+      // Le décor a son propre nuanceur d'ombre : il se prépare ici aussi.
+      renderer.shadowMap.needsUpdate = batch.some(({ mesh }) => mesh.customDepthMaterial);
       renderer.setRenderTarget(target);
       withToneMapping(() => renderer.render(scene, camera));
       renderer.setRenderTarget(null);
@@ -130,12 +135,14 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
     resetCamera() {
       rig = null;
     },
+    /** Effets d'image, à alléger si la machine peine ; voir raceEffects.ts. */
+    effects,
     /**
      * `driven` : voiture conduite par le visiteur ; sinon elle suit la trajectoire du tour enregistré.
      * `lit` : colonnes allumées sur le portique des feux.
      */
     render(frame: LapFrame, dt: number, view: RaceView, viewport: RaceViewport, driven: CarPose | null, lit: number) {
-      const { scene, carAt, follow, setLights } = prepare();
+      const { scene, sun, carAt, follow, setLights, select } = prepare();
       unveil?.();
       warm = true;
       setLights(lit);
@@ -146,6 +153,7 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
 
       // Caisse et caméra suivent avec un léger retard.
       const follows = (rate: number) => (dt ? 1 - Math.exp(-dt * rate) : 1);
+      if (!rig) effects.cut();
       rig ??= { yaw: heading, y: p[1], lean: 0, dip: 0 };
       rig.lean += (clamp(-speed * speed * curvature * 0.0011, -0.022, 0.022) - rig.lean) * follows(7);
       rig.dip += (frame.throttle * 0.004 - frame.brake * 0.013 - rig.dip) * follows(8);
@@ -189,7 +197,9 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
       const lead = heli ? 12 : 24;
       follow(focus.set(p[0] + cx * lead, p[1], p[2] + cz * lead), camera.position, heli ? 72 : 36);
       renderer.shadowMap.needsUpdate = true;
-      withToneMapping(() => renderer.render(scene, camera));
+      camera.updateMatrixWorld();
+      select(camera);
+      withToneMapping(() => effects.render(scene, camera, sun, dt, still.matches));
     },
   };
 }

@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { loadTexture } from './meshes';
+import { sharpMask } from './realism';
 import type { CarAssets, Quality } from './types';
 
 /** Position et taille d'un tableau compressé dans le fichier (octets). */
 type Chunk = [offset: number, length: number];
-/** Un maillage : nombre de sommets et d'indices, puis positions, normales, UV et indices compressés (meshoptimizer). */
-type PackedMesh = { v: number; i: number; P: Chunk; N: Chunk; U: Chunk; I: Chunk };
+/**
+ * Un maillage : nombre de sommets et d'indices, puis positions, normales, UV et indices compressés (meshoptimizer).
+ * `s`, `S` : indices d'une version allégée des mêmes sommets, pour les pièces pleines.
+ */
+type PackedMesh = { v: number; i: number; P: Chunk; N: Chunk; U: Chunk; I: Chunk; s?: number; S?: Chunk };
 type PackedCar = { scale: number; mesh: Record<string, PackedMesh> };
 
 export type Wheel = { hub: THREE.Group; spin: THREE.Group; radius: number; front: boolean; side: number };
@@ -19,8 +23,12 @@ const AXLES = [
   { x: -1.2911, radius: 0.3514, z: 0.8665, front: false },
 ];
 
+/** Part de la demi-hauteur d'image sous laquelle la voiture n'a plus besoin de tous ses triangles. */
+const LIGHT_SHARE = 0.32;
+const LENGTH = 4.6;
+
 /** Fichier d'une voiture : taille de l'en-tête (4 octets), en-tête JSON, puis tableaux compressés. */
-async function loadGeometries(url: string): Promise<Map<string, THREE.BufferGeometry>> {
+async function loadGeometries(url: string): Promise<{ scale: number; geometries: Map<string, THREE.BufferGeometry> }> {
   const [response] = await Promise.all([fetch(url), MeshoptDecoder.ready]);
   if (!response.ok) throw new Error(`${url} : ${response.status}`);
   const buffer = await response.arrayBuffer();
@@ -33,21 +41,27 @@ async function loadGeometries(url: string): Promise<Map<string, THREE.BufferGeom
     MeshoptDecoder.decodeVertexBuffer(out, count, stride, new Uint8Array(buffer, start + offset, length));
     return out.buffer;
   };
-  const unpack = ({ v, i, P, N, U, I }: PackedMesh): THREE.BufferGeometry => {
-    const packed = new Int16Array(vertices(v, 8, P));
-    const position = new Float32Array(v * 3);
-    for (let k = 0; k < position.length; k++) position[k] = (packed[Math.floor(k / 3) * 4 + (k % 3)] / 32767) * scale;
-    const index = new Uint8Array(i * 2);
-    MeshoptDecoder.decodeIndexBuffer(index, i, 2, new Uint8Array(buffer, start + I[0], I[1]));
+  const indices = (count: number, [offset, length]: Chunk) => {
+    const out = new Uint8Array(count * 2);
+    MeshoptDecoder.decodeIndexBuffer(out, count, 2, new Uint8Array(buffer, start + offset, length));
+    return new Uint16Array(out.buffer);
+  };
+  const unpack = ({ v, i, P, N, U, I, s = 0, S }: PackedMesh): THREE.BufferGeometry => {
+    // Les sommets partent tels quels à la carte graphique, sur des entiers : l'échelle est celle du maillage.
+    const position = new THREE.InterleavedBuffer(new Int16Array(vertices(v, 8, P)), 4);
+    const index = new Uint16Array(i + s);
+    index.set(indices(i, I));
+    if (S) index.set(indices(s, S), i);
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(position, 3, 0, true));
     const normals = new THREE.InterleavedBuffer(new Int8Array(vertices(v, 4, N)), 4);
     geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(normals, 3, 0, true));
     geometry.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(vertices(v, 4, U)), 2, true));
-    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(index.buffer), 1));
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    geometry.setDrawRange(0, i);
     return geometry;
   };
-  return new Map(Object.entries(mesh).map(([name, packed]) => [name, unpack(packed)]));
+  return { scale, geometries: new Map(Object.entries(mesh).map(([name, packed]) => [name, unpack(packed)])) };
 }
 
 /** Ombre de contact : un simple dégradé sous la voiture. */
@@ -110,6 +124,17 @@ function buildMarker(): THREE.Mesh {
   return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: '#c4161c' }));
 }
 
+/** Pièce de la voiture : alpha nul dans l'image intermédiaire, pour que le flou de mouvement la laisse nette (raceEffects.ts). */
+function keepSharp<T extends THREE.Material>(material: T): T {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSharpMask = sharpMask;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uSharpMask;')
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1. - uSharpMask;');
+  };
+  return material;
+}
+
 /**
  * Porsche 992 GT3 R « Rexy », d'après le modèle de toddeppe (Sketchfab, CC BY 4.0), allégé pour le web.
  * Repère en mètres : x vers l'avant, y vers le haut, z vers la droite.
@@ -133,7 +158,7 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
       wheels.push({ hub, spin, radius, front, side });
     }
   }
-  const tail = new THREE.MeshBasicMaterial({ color: BRAKE_OFF });
+  const tail = keepSharp(new THREE.MeshBasicMaterial({ color: BRAKE_OFF }));
   const blob = buildBlob();
   const contact = buildContact();
   const marker = buildMarker();
@@ -144,8 +169,15 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
   const solids: THREE.Mesh[] = [];
   let casting = false;
 
+  const [here, eye] = [new THREE.Vector3(), new THREE.Vector3()];
+  /** Trop petite à l'écran pour que tous ses triangles se voient. */
+  const isSmall = ({ projectionMatrix, matrixWorld }: THREE.Camera) => {
+    const distance = here.setFromMatrixPosition(group.matrixWorld).distanceTo(eye.setFromMatrixPosition(matrixWorld));
+    return (LENGTH * group.scale.x * projectionMatrix.elements[5]) / distance < LIGHT_SHARE;
+  };
+
   const load = async () => {
-    const [geometries, body, trim, surface] = await Promise.all([
+    const [{ scale, geometries }, body, trim, surface] = await Promise.all([
       loadGeometries(assets.mesh),
       loadTexture(assets.body, anisotropy, { flipY: false }),
       loadTexture(assets.trim, anisotropy, { flipY: false }),
@@ -165,7 +197,16 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
     const lamp = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true });
 
     const add = (parent: THREE.Object3D, name: string, material: THREE.Material, solid = true, shading = solid) => {
-      const mesh = new THREE.Mesh(geometries.get(name), material);
+      const geometry = geometries.get(name);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.scale.setScalar(scale);
+      const full = geometry?.drawRange.count ?? 0;
+      const light = (geometry?.index?.count ?? 0) - full;
+      if (geometry && light) {
+        const draw = (lightened: boolean) => geometry.setDrawRange(lightened ? full : 0, lightened ? light : full);
+        mesh.onBeforeShadow = () => draw(true);
+        mesh.onBeforeRender = (_, __, camera) => draw(isSmall(camera));
+      }
       mesh.receiveShadow = solid;
       // Dessinée en premier : ce qu'elle cache n'est pas calculé.
       if (solid) mesh.renderOrder = -20;
@@ -174,9 +215,9 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
       parent.add(mesh);
       return mesh;
     };
-    add(group, 'body', paint);
+    add(group, 'body', keepSharp(paint));
     // Pour l'ombre, un simple plancher remplace les pièces intérieures, qui doubleraient son coût.
-    add(group, 'trim', parts, true, false);
+    add(group, 'trim', keepSharp(parts), true, false);
     const floor = new THREE.Mesh(new THREE.BoxGeometry(4, 0.5, 1.5), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
     floor.position.set(-0.05, 0.6, 0);
     floor.castShadow = casting;
@@ -187,7 +228,7 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
     add(group, 'glazing', glass, false).renderOrder = 1;
     for (const wheel of wheels) {
       add(wheel.spin, wheel.front ? 'wheelF' : 'wheelR', parts).rotation.y = wheel.side > 0 ? Math.PI : 0;
-      if (wheel.front) add(wheel.hub, 'calF', parts, false).scale.z = -wheel.side;
+      if (wheel.front) add(wheel.hub, 'calF', parts, false).scale.z *= -wheel.side;
     }
   };
 

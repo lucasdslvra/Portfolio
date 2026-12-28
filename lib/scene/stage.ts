@@ -170,7 +170,6 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   // Jusqu'à 1,5 sur ordinateur, même sur un écran standard : les écrans et les captures restent nets si la machine suit.
   const sharpest = Math.min(lite ? window.devicePixelRatio : Math.max(window.devicePixelRatio, 1.5), 2);
-  const paces = { home: createPace(sharpest, HOME_PIXELS), race: createPace(sharpest, RACE_PIXELS) };
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   cheapenSoftShadows();
@@ -218,7 +217,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   scene.add(car.group);
   const gearbox = readGearbox(telemetry);
   const driveSound = createDriveSound(assets.engine, gearbox);
-  const race = createRace(renderer, track, decor, car, quality);
+  const race = createRace(renderer, track, decor, car, quality, lite ? assets.skyLite : assets.sky);
+  const paces = { home: createPace(sharpest, HOME_PIXELS), race: createPace(sharpest, RACE_PIXELS, race.effects) };
 
   /* ——— Étapes ——— */
   const count = stations.length;
@@ -542,6 +542,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
 
     aim(shot);
     placePins(section === 0 ? pinVeil * clamp(1 - travel * 4) * clamp(1 - peekLevel * 3) * (trip ? clamp((trip.progress - 0.8) / 0.2) : 1) : 0);
+    model.select(camera);
     renderer.render(scene, camera);
   };
 
@@ -983,6 +984,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       },
       onClose() {
         delete root.dataset.lap;
+        race.effects.release();
         sharpen();
         document.documentElement.style.overflow = '';
         shadowKey = '';

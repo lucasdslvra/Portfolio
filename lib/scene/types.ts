@@ -24,6 +24,9 @@ export type SceneAssets = {
   terrain: string;
   /** Boucles du moteur pour la conduite au clavier. */
   engine: string;
+  /** Ciel HDRI du hot lap, chargé avec le circuit à l'échelle 1. */
+  sky: string;
+  skyLite: string;
   car: CarAssets;
   carLite: CarAssets;
 };
