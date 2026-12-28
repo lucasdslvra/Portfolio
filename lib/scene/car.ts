@@ -72,6 +72,36 @@ function buildBlob(): THREE.Mesh {
   return blob;
 }
 
+/** Contact au sol vu de près : l'ombre s'épaissit sous la caisse et devient noire au pied de chaque pneu. */
+function buildContact(): THREE.Mesh {
+  const [length, width, scale] = [5.6, 2.8, 64];
+  const canvas = document.createElement('canvas');
+  canvas.width = length * scale;
+  canvas.height = width * scale;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    /** Rectangle aux bords fondus sur `blur` mètres, centré en `x`, `z` : seule son ombre portée tombe dans l'image. */
+    const smudge = (x: number, z: number, l: number, w: number, blur: number, alpha: number) => {
+      ctx.shadowColor = `rgba(0,0,0,${alpha})`;
+      ctx.shadowBlur = blur * scale;
+      ctx.shadowOffsetX = canvas.width * 2;
+      ctx.fillRect((length / 2 + x - l / 2) * scale - canvas.width * 2, (width / 2 + z - w / 2) * scale, l * scale, w * scale);
+    };
+    smudge(0, 0, 4.5, 1.75, 0.5, 0.72);
+    for (const { x, z } of AXLES) for (const side of [-1, 1]) smudge(x, z * side, 0.5, 0.36, 0.22, 0.9);
+  }
+  const contact = new THREE.Mesh(
+    new THREE.PlaneGeometry(length, width),
+    new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -30, polygonOffsetUnits: -60,
+    }),
+  );
+  contact.rotation.x = -Math.PI / 2;
+  contact.position.y = 0.02;
+  contact.visible = false;
+  return contact;
+}
+
 /** Repère rouge au-dessus de la voiture quand le circuit est vu de loin. */
 function buildMarker(): THREE.Mesh {
   const geometry = new THREE.ConeGeometry(2.1, 3.6, 3);
@@ -88,6 +118,10 @@ function buildMarker(): THREE.Mesh {
 export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
   const group = new THREE.Group();
   group.rotation.order = 'YZX';
+  /** Ce qui reste au sol quand la caisse prend du roulis ou plonge au freinage. */
+  const chassis = new THREE.Group();
+  chassis.rotation.order = 'XZY';
+  group.add(chassis);
   const wheels: Wheel[] = [];
   for (const { x, radius, z, front } of AXLES) {
     for (const side of [-1, 1]) {
@@ -95,13 +129,15 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
       const spin = new THREE.Group();
       hub.position.set(x, radius, z * side);
       hub.add(spin);
-      group.add(hub);
+      chassis.add(hub);
       wheels.push({ hub, spin, radius, front, side });
     }
   }
   const tail = new THREE.MeshBasicMaterial({ color: BRAKE_OFF });
   const blob = buildBlob();
+  const contact = buildContact();
   const marker = buildMarker();
+  chassis.add(contact);
   group.add(blob, marker);
 
   /** Pièces pleines, les seules qui projettent une ombre. */
@@ -128,16 +164,24 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
     });
     const lamp = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true });
 
-    const add = (parent: THREE.Object3D, name: string, material: THREE.Material, solid = true) => {
+    const add = (parent: THREE.Object3D, name: string, material: THREE.Material, solid = true, shading = solid) => {
       const mesh = new THREE.Mesh(geometries.get(name), material);
       mesh.receiveShadow = solid;
-      mesh.castShadow = solid && casting;
-      if (solid) solids.push(mesh);
+      // Dessinée en premier : ce qu'elle cache n'est pas calculé.
+      if (solid) mesh.renderOrder = -20;
+      mesh.castShadow = shading && casting;
+      if (shading) solids.push(mesh);
       parent.add(mesh);
       return mesh;
     };
     add(group, 'body', paint);
-    add(group, 'trim', parts);
+    // Pour l'ombre, un simple plancher remplace les pièces intérieures, qui doubleraient son coût.
+    add(group, 'trim', parts, true, false);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(4, 0.5, 1.5), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    floor.position.set(-0.05, 0.6, 0);
+    floor.castShadow = casting;
+    solids.push(floor);
+    group.add(floor);
     add(group, 'tail', tail, false);
     add(group, 'lamp', lamp, false).renderOrder = 2;
     add(group, 'glazing', glass, false).renderOrder = 1;
@@ -150,6 +194,7 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
   return {
     group,
     blob,
+    contact,
     marker,
     ready: load(),
     /** Fait rouler les roues sur `distance` mètres et braque les roues avant. */
@@ -158,6 +203,11 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
         wheel.spin.rotation.z = -(distance % (wheel.radius * Math.PI * 2)) / wheel.radius;
         if (wheel.front) wheel.hub.rotation.y = steer;
       }
+    },
+    /** Oriente la voiture sur la route : `lean` et `dip` ne penchent que la caisse, les pneus restent au sol. */
+    pose(yaw: number, pitch: number, lean: number, dip: number) {
+      group.rotation.set(lean, yaw, pitch + dip);
+      chassis.rotation.set(-lean, 0, -dip);
     },
     brake(on: boolean) {
       tail.color.set(on ? BRAKE_ON : BRAKE_OFF);

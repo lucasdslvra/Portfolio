@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TELEMETRY_LINE_OFFSET_M, TRACK_LENGTH_M } from '../circuit';
+import { TRACK_LENGTH_M } from '../circuit';
 import { canPreloadMedia } from '../intro';
 import { readGearbox, type Telemetry } from '../telemetry';
 import { blendShots, frameShot, HALF_FOV, zoomOut, type Rect, type Shot } from './camera';
@@ -7,9 +7,12 @@ import { buildCar } from './car';
 import { BRAKING, buildLap } from './lapData';
 import { createDriveSession } from './driveSession';
 import { createDriveSound } from './driveSound';
+import { HALF_WIDTH } from './edges';
 import { createLapPlayer, type LapPlayer } from './lapPlayer';
 import { clamp, ease, hump, mix, type Pt } from './math';
+import { cheapenSoftShadows } from './matte';
 import { addModelTrees, buildModel, freezeModel } from './model';
+import { createPace, whenIdle } from './pace';
 import { createRace } from './race';
 import { createRoam } from './roam';
 import { buildStation, type Airing } from './stations';
@@ -18,12 +21,17 @@ import type { Decor, Quality, SceneData, SceneProject } from './types';
 
 /** Sous cette largeur, le texte passe sous la scène (même valeur que HomeStage.module.css). */
 const NARROW = 820;
-/** Téléphone : un bouton fait avancer d'étape en étape, à la place du défilement (même condition que HomeStage.module.css). */
-const GUIDED = `(max-width: ${NARROW}px) and (pointer: coarse)`;
+/** Téléphone (même condition que HomeStage.module.css). */
+const TOUCH = `(max-width: ${NARROW}px) and (pointer: coarse)`;
+/** Ordinateur (même condition que AdvanceCursor.tsx). */
+const MOUSE = '(hover: hover) and (pointer: fine)';
+/** Un bouton fait avancer d'étape en étape, à la place du défilement (même condition que app/globals.css). */
+const GUIDED = `${TOUCH}, ${MOUSE}`;
 /** Au-delà de ce saut (en sections), la caméra s'envole au lieu de suivre la piste à toute allure. */
 const JUMP = 1.6;
-/** Durée d'une image au-dessus de laquelle la définition baisse d'un cran (ms) : sous 45 images par seconde. */
-const SLOW_FRAME = 22;
+/** Pixels dessinés à la première image, avant de mesurer ce que la machine tient. */
+const HOME_PIXELS = 4.7e6;
+const RACE_PIXELS = 3.7e6;
 
 type Attachment = {
   root: HTMLElement;
@@ -50,6 +58,8 @@ type Trip = {
   from: Shot;
   car: { distance: number; scale: number };
   raised: { screen: number; cards: number }[];
+  /** Tribune cachée à l'arrivée : où elle en était. */
+  sunk: number;
   progress: number;
   duration: number;
   /** Le texte s'efface d'abord : la caméra attend. */
@@ -60,7 +70,7 @@ type Trip = {
 export type Pace = 'still' | 'moving' | 'fast';
 
 /**
- * Trajet lancé par le bouton du téléphone : c'est lui qui fait défiler la page. Il rejoint vite `start`, la fin
+ * Trajet lancé par le bouton : c'est lui qui fait défiler la page. Il rejoint vite `start`, la fin
  * de l'étape quittée (part `lead` de la durée), puis suit la route jusqu'à `to`.
  */
 type Leg = { section: number; from: number; start: number; to: number; lead: number; progress: number; duration: number; pace: Pace };
@@ -74,14 +84,14 @@ type Moment = { section: number; travel: number; plan: number };
 const HOME_REST = 0.06;
 /** La caméra plonge vers le virage survolé quand la voiture en est à ce temps (s). */
 const DIVE_AHEAD = 0.4;
-/** Téléphone : temps passé devant l'écran géant avant de glisser vers les captures, puis durée du glissement (s). */
+/** Temps passé devant l'écran géant avant de glisser vers les captures, puis durée du glissement (s). */
 const SCREEN_TIME = 6;
 const GLIDE_TIME = 2.5;
 /** Téléphone : hauteur à garder pour la scène, en part de la largeur, et crans de texte resserré pour y arriver. */
 const SCENE_SHARE = 0.42;
 const DENSEST = 4;
 /**
- * Téléphone : les textes ne défilent pas par-dessus la scène, ils s'effacent et apparaissent sur place. Part de la
+ * Avec le bouton, les textes ne défilent pas par-dessus la scène, ils s'effacent et apparaissent sur place. Part de la
  * fenêtre à parcourir pour qu'un texte disparaisse en partant, apparaisse en arrivant, et pour que les pastilles
  * de la carte s'éteignent : avant que la caméra ne les emmène sur la liste.
  */
@@ -93,14 +103,19 @@ const PIN_RADIUS = 18;
 const PIN_GAP = 2;
 /** Hauteur de carte (px) à partir de laquelle les pastilles ont leur taille normale. */
 const PIN_MAP = 210;
-/** Téléphone : au-delà de cette distance entre deux étapes (m), la voiture passe en accéléré. */
+/** Trajet au bouton : au-delà de cette distance entre deux étapes (m), la voiture passe en accéléré. */
 const FAST_FROM = 1000;
 /**
  * Marge (px) pour reconnaître le début d'une section : le téléphone arrondit le défilement au pixel physique,
  * et peut s'arrêter une fraction de pixel avant l'endroit demandé.
  */
 const SCROLL_SLACK = 2;
-/** Téléphone : durée du mouvement de caméra autour du tour complet (s). */
+/**
+ * Tribune du Complexe du Lycée, en travers derrière celle de la ligne droite : vues de l'arrivée, l'une semble
+ * traverser l'autre. Elle rentre dans le sol pour ce plan-là.
+ */
+const STAND_BEHIND_FINISH = 'B';
+/** Durée du mouvement de caméra autour du tour complet (s). */
 const ORBIT_TIME = 14;
 /** Attente la plus longue du premier clip une fois la voiture prête (ms). */
 const FIRST_CLIP_WAIT = 1500;
@@ -120,11 +135,6 @@ const stillPage = () => window.matchMedia('(prefers-reduced-motion: reduce)').ma
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 /** Rend la main au navigateur entre deux étapes de la construction. */
 const breathe = () => wait(0);
-const whenIdle = () =>
-  new Promise<void>((resolve) => {
-    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 4000 });
-    else window.setTimeout(resolve, 200);
-  });
 
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -158,11 +168,12 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const lite = !window.matchMedia('(hover: hover) and (pointer: fine)').matches || window.innerWidth < 760;
   const canvas = document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  // Au moins 1,5 sur ordinateur, même sur un écran standard : les écrans et les captures restent nets.
-  let pixelRatio = Math.min(lite ? window.devicePixelRatio : Math.max(window.devicePixelRatio, 1.5), 2);
-  renderer.setPixelRatio(pixelRatio);
+  // Jusqu'à 1,5 sur ordinateur, même sur un écran standard : les écrans et les captures restent nets si la machine suit.
+  const sharpest = Math.min(lite ? window.devicePixelRatio : Math.max(window.devicePixelRatio, 1.5), 2);
+  const paces = { home: createPace(sharpest, HOME_PIXELS), race: createPace(sharpest, RACE_PIXELS) };
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  cheapenSoftShadows();
   renderer.shadowMap.autoUpdate = false;
   const quality: Quality = { lite, anisotropy: renderer.capabilities.getMaxAnisotropy() };
 
@@ -197,10 +208,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const sightLines = stations.flatMap(({ toWorld }): [THREE.Vector3, THREE.Vector3][] => [
     [toWorld(-3, 0, 0), toWorld(-1.5, 0, 15)],
     [toWorld(9, 0, 0), toWorld(3, 0, 15)],
+    [toWorld(5.5, 0, 0), toWorld(2, 0, 15)],
     [toWorld(2, 0, 0), toWorld(1, 0, 15)],
     [toWorld(-3, 0, 0.2), toWorld(10, 0, 0)],
   ]);
-  addModelTrees(model, track, decor, sightLines, lite);
+  addModelTrees(model, track, decor, sightLines, quality);
   freezeModel(model);
 
   scene.add(car.group);
@@ -212,8 +224,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const count = stations.length;
   const TOUR = count + 1;
   const FINISH = count + 2;
-  /** Position de la voiture (m) à chaque étape. */
-  const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + TELEMETRY_LINE_OFFSET_M - 6];
+  /** Position de la voiture (m) à chaque étape ; à l'arrivée, elle s'arrête juste après la ligne et la passerelle. */
+  const stops = [0, ...stations.map((s) => s.apex), TRACK_LENGTH_M - 25, TRACK_LENGTH_M + track.distanceOf(36 / track.step)];
 
   /** Où la voiture s'est arrêtée pour le tour complet (m) : l'étape, ou plus loin si le replay l'y a menée. */
   let tourCar = stops[TOUR];
@@ -248,6 +260,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   let trip: Trip | null = null;
   let lastShot: Shot | null = null;
   let lastCar = { distance: 0, scale: 0.1 };
+  /** Enfoncement de la tribune cachée à l'arrivée, de 0 à 1. */
+  let sunk = 0;
   let pins: HTMLElement[] = [];
   let pinLayer: HTMLElement | null = null;
   let veil: HTMLElement | null = null;
@@ -257,22 +271,30 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   let pinVeil = 1;
   const projected = new THREE.Vector3();
 
+  /** Même trajectoire que le hot lap, ramenée à la largeur que cette grosse voiture laisse sur la piste. */
+  const homePoint = (u: number): Pt => {
+    const p = track.at(track.path, u);
+    const t = track.dir(track.path, u, 5);
+    const offset = clamp((track.lineAt(u) / HALF_WIDTH) * 0.1, -0.1, 0.1);
+    return [p[0] - t[1] * offset, p[1] + t[0] * offset];
+  };
+
   /** Conduit la voiture sur la maquette ; `scale` : sa taille par rapport au circuit. */
   const drive = (distance: number, scale: number) => {
     const u = track.uOf(distance);
-    const p = track.at(track.path, u);
-    const t = track.dir(track.path, u, 5);
     const bend = track.bendAt(u);
-    const offset = clamp(bend * 0.2, -0.1, 0.1);
+    const p = homePoint(u);
+    const [behind, ahead] = [homePoint(u - 5), homePoint(u + 5)];
     if (car.group.parent !== scene) {
       scene.add(car.group);
       // Sur la maquette, l'ombre de la voiture est un simple dégradé : celle du décor n'est pas à recalculer.
       car.castShadow(false);
       car.blob.visible = true;
+      car.contact.visible = false;
     }
     car.group.scale.setScalar(scale);
-    car.group.position.set(p[0] - t[1] * offset, model.heightAt(u) + 0.032, p[1] + t[0] * offset);
-    car.group.rotation.set(0, -Math.atan2(t[1], t[0]), model.slopeAt(u));
+    car.group.position.set(p[0], model.heightAt(u) + 0.032, p[1]);
+    car.pose(-Math.atan2(ahead[1] - behind[1], ahead[0] - behind[0]), model.slopeAt(u), 0, 0);
     car.roll(distance / (scale * M), clamp(-bend * 0.3, -0.35, 0.35));
   };
 
@@ -481,7 +503,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     lastShot = shot;
 
     /* Écrans, captures et tribunes. */
-    for (const stand of model.stands) stand.down = 0;
+    sunk = section === FINISH ? 1 : section === TOUR ? eased : 0;
+    if (trip) sunk = mix(trip.sunk, sunk, landed);
+    for (const stand of model.stands) stand.down = stand.name === STAND_BEHIND_FINISH ? sunk : 0;
     stations.forEach((station, i) => {
       const current = i === section - 1;
       let present = 0;
@@ -606,10 +630,10 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     const { dress, warm } = stations[first];
     await Promise.race([Promise.all([dress(), stillPage() ? null : warm()]), wait(FIRST_CLIP_WAIT)]);
   };
-  /** S'il reste du temps derrière les feux, le circuit du hot lap se construit là, où sa pause ne se voit pas. */
+  /** S'il reste du temps derrière les feux, le circuit du hot lap se construit là, où il ne gêne personne. */
   const prepareRace = async () => {
     await breathe();
-    if (behindLights() && canPreloadMedia() && performance.now() < RACE_DEADLINE) race.prepare();
+    if (behindLights() && canPreloadMedia() && performance.now() < RACE_DEADLINE) await race.prepareInSteps(breathe);
   };
   const settled = Promise.all([carReady, loadFirst()])
     .then(prepareRace)
@@ -646,6 +670,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     trip = null;
     host.append(canvas);
     const guided = window.matchMedia(GUIDED);
+    const touch = window.matchMedia(TOUCH);
+    /** Le curseur-bouton, dont l'anneau se remplit pendant les trajets. */
+    const cursor = root.querySelector<HTMLElement>('[data-stage="cursor"]');
 
     /* ——— Mise en page ——— */
     /** Début, hauteur et part de chaque section avant le départ vers la suivante. */
@@ -653,7 +680,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     /** Téléphone : resserre le texte de chaque étape jusqu'à ce que la scène ait assez de place. */
     const makeRoom = () => {
       texts.forEach((text, i) => {
-        if (!guided.matches) {
+        if (!touch.matches) {
           delete text.dataset.dense;
           return;
         }
@@ -664,8 +691,14 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
           if (room >= width * SCENE_SHARE) break;
         }
       });
-      pinScale = guided.matches ? clamp(map.offsetHeight / PIN_MAP, 0.75, 1) : 1;
+      pinScale = touch.matches ? clamp(map.offsetHeight / PIN_MAP, 0.75, 1) : 1;
       pinLayer?.style.setProperty('--pin-scale', String(pinScale));
+    };
+    /** Applique la définition choisie pour ce qui est à l'écran : l'accueil ou le hot lap. */
+    const sharpen = () => {
+      const ratio = paces[root.dataset.lap ? 'race' : 'home'].ratio(width * canvasHeight);
+      if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+      invalidate();
     };
     const layout = () => {
       width = document.documentElement.clientWidth;
@@ -673,10 +706,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       narrow = width <= NARROW;
       canvasHeight = host.clientHeight;
       const current = renderer.getSize(new THREE.Vector2());
-      if (current.x !== width || current.y !== canvasHeight || renderer.getPixelRatio() !== pixelRatio) {
-        renderer.setPixelRatio(pixelRatio);
-        renderer.setSize(width, canvasHeight, false);
-      }
+      if (current.x !== width || current.y !== canvasHeight) renderer.setSize(width, canvasHeight, false);
+      sharpen();
       // Sur mobile, le canvas peut dépasser la fenêtre (barre d'adresse) : on garde la même échelle.
       camera.fov = (2 * Math.atan((HALF_FOV * canvasHeight) / height) * 180) / Math.PI;
       camera.aspect = width / canvasHeight;
@@ -694,12 +725,13 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         const tail = parseFloat(getComputedStyle(section).paddingBottom);
         return { top: section.offsetTop, height: h, hold: (h - tail - height) / h };
       });
+      stayInPlace();
       fade();
       invalidate();
     };
 
     /** Textes : ils s'effacent en quittant l'écran, avec le voile blanc qui les porte. */
-    /** Décalage (px) qui retient chaque texte à sa place, sur téléphone. */
+    /** Décalage (px) qui retient chaque texte à sa place, avec le bouton. */
     const held = texts.map(() => 0);
     const fade = () => {
       const inPlace = guided.matches && !calm;
@@ -760,6 +792,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         from: { ...from, position: camera.position.clone(), target: from.target.clone() },
         car: lastCar,
         raised: stations.map((s) => ({ ...s.raised })),
+        sunk,
         progress: 0,
         duration,
         waiting: false,
@@ -795,7 +828,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       flight.waiting = false;
     };
 
-    /* ——— Téléphone : avancer au bouton ——— */
+    /* ——— Avancer au bouton ——— */
     let leg: Leg | null = null;
     /** Avancement de l'étape quittée par un dézoom : elle reste figée ainsi pendant qu'on s'éloigne. */
     let departPlan: number | null = null;
@@ -803,6 +836,24 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     let stay = 0;
     /** Dernier défilement connu à une étape : on n'y corrige rien. */
     let parked = -1;
+    /** Même endroit, en position dans les sections : leur hauteur suit celle de la fenêtre. */
+    let parkedAt = -1;
+    const park = () => {
+      parked = window.scrollY;
+      parkedAt = readScroll();
+    };
+    /** Fenêtre redimensionnée : on reste à la même étape, ou on arrive tout de suite à celle qu'on visait. */
+    const stayInPlace = () => {
+      if (!guided.matches || trip || parkedAt < 0) return;
+      const goal = leg ? leg.section : parkedAt;
+      const section = Math.floor(goal);
+      const top = bounds[section].top + (goal - section) * bounds[section].height;
+      if (Math.abs(top - (leg?.to ?? parked)) <= SCROLL_SLACK) return;
+      leg = null;
+      scrollToNow(top);
+      position = goal;
+      park();
+    };
     let placeKey = '';
     const scrollRoom = (section: number) => bounds[section].hold * bounds[section].height;
     const driveTo = (section: number, top = bounds[section].top) => {
@@ -844,7 +895,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         else scrollToNow(mix(start, to, clamp((progress - lead) / (1 - lead))));
         if (progress >= 1) {
           leg = null;
-          parked = window.scrollY;
+          park();
         }
         stay = 0;
         return;
@@ -860,14 +911,17 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         else driveTo(section, bounds[section].top + scrollRoom(section));
         return;
       }
-      parked = window.scrollY;
+      park();
       if (calm || section === 0 || section === FINISH) return;
       stay += seconds;
       const reveal = section === TOUR ? stay / ORBIT_TIME : ease((stay - SCREEN_TIME) / GLIDE_TIME);
       const top = bounds[section].top + clamp(reveal) * scrollRoom(section);
-      if (top > window.scrollY + 0.5) scrollToNow(top);
+      if (top <= window.scrollY + 0.5) return;
+      scrollToNow(top);
+      park();
     };
     const reportPlace = () => {
+      if (leg || trip) cursor?.style.setProperty('--progress', (leg?.progress ?? trip?.progress ?? 0).toFixed(3));
       const section = leg?.section ?? momentAt(readScroll()).section;
       const pace = leg?.pace ?? (trip ? 'moving' : 'still');
       const key = `${section},${pace}`;
@@ -902,6 +956,17 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       { signal },
     );
 
+    // Au clavier, Tab peut mener dans une autre étape : la caméra y va aussi.
+    main.addEventListener(
+      'focusin',
+      ({ target }) => {
+        if (!guided.matches || leg || trip || !(target instanceof Element) || !target.matches(':focus-visible')) return;
+        const section = sections.find((s) => s !== target && s.contains(target));
+        if (section && sections.indexOf(section) !== Math.floor(parkedAt)) void travelTo(section);
+      },
+      { signal },
+    );
+
     /* ——— Hot lap ——— */
     const player: LapPlayer = createLapPlayer({
       root: find('[data-stage="player"]'),
@@ -914,9 +979,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         root.dataset.lap = 'true';
         document.documentElement.style.overflow = 'hidden';
         for (const { video } of stations) video.pause();
+        sharpen();
       },
       onClose() {
         delete root.dataset.lap;
+        sharpen();
         document.documentElement.style.overflow = '';
         shadowKey = '';
         invalidate();
@@ -927,21 +994,6 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     /* ——— Boucle ——— */
     let request = 0;
     let last = 0;
-    let slowTime = 0;
-    let slowFrames = 0;
-    /** Si les images arrivent trop lentement, on baisse la définition par paliers plutôt que la fluidité. */
-    const watchPace = (now: number) => {
-      if (!last) return;
-      // Une image isolée très longue (chargement, onglet en pause) ne compte pas plus qu'une image lente.
-      slowTime += Math.min(now - last, 100);
-      slowFrames += 1;
-      if (slowFrames < 50 && slowTime < 2000) return;
-      if (slowTime / slowFrames > SLOW_FRAME && pixelRatio > 1) {
-        pixelRatio = Math.max(1, pixelRatio - 0.25);
-        layout();
-      }
-      slowTime = slowFrames = 0;
-    };
     /** Le visiteur a quitté la carte de l'accueil. */
     let away = true;
     /** Accueil : la voiture tourne et met en avant le projet du virage, ou file à celui qu'on survole. */
@@ -993,7 +1045,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         last = 0;
         return;
       }
-      watchPace(now);
+      if (last && player.view() !== 'board' && paces[player.isOpen() ? 'race' : 'home'].frame(now - last)) sharpen();
       const elapsed = last ? (now - last) / 1000 : 0;
       const dt = Math.min(elapsed, 0.1);
       last = now;
@@ -1006,7 +1058,10 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         return;
       }
       if (!root.dataset.reading) guide(elapsed);
-      else leg = null;
+      else {
+        leg = null;
+        park();
+      }
       reportPlace();
       following = leg !== null || (following && Math.abs(readScroll() - position) > 1e-3);
       const goal = readScroll();
@@ -1090,11 +1145,14 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       }
       if (lite) return;
       await wait(1200);
-      while (!signal.aborted && !race.isReady()) {
+      while (!signal.aborted && !race.isWarm()) {
         await whenIdle();
         const busy = player.isOpen() || trip !== null || document.hidden || Math.abs(readScroll() - position) > 0.001;
-        if (!busy && !signal.aborted) race.prepare();
-        else await wait(900);
+        if (busy || signal.aborted) await wait(900);
+        else {
+          await race.prepareInSteps(whenIdle);
+          await race.warm();
+        }
       }
     };
     void prefetch();

@@ -15,6 +15,7 @@ import { EMAIL, GITHUB_URL, LINKEDIN_URL } from '@/lib/site';
 import type { OnboardMedia, ProjectSummary } from '@/lib/types';
 import styles from './HomeStage.module.css';
 import { AdvanceBar } from './AdvanceBar';
+import { AdvanceCursor } from './AdvanceCursor';
 import { LapPlayer } from './LapPlayer';
 import { PlayIcon } from './PlayIcon';
 import { ProjectPanel } from './ProjectPanel';
@@ -55,8 +56,8 @@ function tailAfter(projects: ProjectSummary[], i: number): number {
 }
 
 /**
- * Accueil : la maquette 3D de Magny-Cours, parcourue au défilement. Le contenu est du HTML classique,
- * rendu côté serveur ; lib/scene/stage.ts dessine la scène derrière lui et suit le défilement.
+ * Accueil : la maquette 3D de Magny-Cours, parcourue d'étape en étape. Le contenu est du HTML classique, rendu
+ * côté serveur ; lib/scene/stage.ts dessine la scène derrière lui et suit le défilement, que conduit un bouton.
  */
 export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -211,6 +212,11 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
                   <ExternalLink href={GITHUB_URL}>GitHub</ExternalLink>
                 </li>
               </ul>
+              <div className={`${styles.actions} ${styles.again}`}>
+                <Button href="#accueil" className={styles.button}>
+                  C’est reparti pour un tour <span aria-hidden="true">↺</span>
+                </Button>
+              </div>
             </div>
           </div>
         </section>
@@ -231,6 +237,7 @@ export function HomeStage({ projects, scene, lap, intro, nav, footer, readers }:
       </div>
 
       <AdvanceBar projects={projects} {...place} />
+      <AdvanceCursor rootRef={rootRef} projects={projects} {...place} ready={state === 'ready'} />
       <LapPlayer media={lap} projectCount={projects.length} />
       <ReaderHost>{readers}</ReaderHost>
     </div>

@@ -14,6 +14,19 @@ export const ease = (k: number) => {
   return x * x * x * (x * (x * 6 - 15) + 10);
 };
 
+/**
+ * Courbe fermée et lisse (B-spline cubique) tirée de points de contrôle réguliers ; `x` en nombre de points,
+ * sans borne. Sa courbure est continue : une voiture qui la suit n'a pas d'à-coup.
+ */
+export function smoothLoop(points: ArrayLike<number>, x: number): number {
+  const n = points.length;
+  const i = Math.floor(x);
+  const t = x - i;
+  const at = (k: number) => points[(((i + k) % n) + n) % n];
+  const [a, b, c, d] = [at(-1), at(0), at(1), at(2)];
+  return ((1 - t) ** 3 * a + (3 * t ** 3 - 6 * t ** 2 + 4) * b + (-3 * t ** 3 + 3 * t ** 2 + 3 * t + 1) * c + t ** 3 * d) / 6;
+}
+
 /** Bosse : 0 aux extrémités, 1 au milieu. */
 export const hump = (k: number) => Math.sin(clamp(k) * Math.PI);
 
