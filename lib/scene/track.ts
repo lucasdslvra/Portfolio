@@ -13,8 +13,8 @@ export const M = 31.61;
 const GRID = { x: -27.5, z: -22.5, step: 0.25, cols: 221, rows: 181 };
 
 export type Bend = { start: number; end: number; side: number; peak: number; apex: number };
-/** Vibreur : début, fin, côté, et s'il est à la corde ('inside') ou à l'entrée / sortie ('outside'). */
-export type Kerb = { start: number; end: number; side: number; kind: 'inside' | 'outside' };
+/** Vibreur : début, fin et côté. */
+export type Kerb = { start: number; end: number; side: number };
 
 const index = (i: number) => ((i % N) + N) % N;
 
@@ -237,7 +237,7 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     groundDistance,
     grid: { ...GRID, heights: gridHeights, distances: gridDistances },
     bends,
-    kerbs: findKerbs(bends, step),
+    kerbs: findKerbs(step),
   };
 }
 
@@ -264,48 +264,8 @@ function findBends(curvature: number[], step: number): Bend[] {
   return bends;
 }
 
-/** Vibreurs : ceux du vrai circuit, et un à chaque corde, entrée et sortie de virage. */
-function findKerbs(bends: Bend[], step: number): Kerb[] {
-  const kerbs: Kerb[] = [];
-  for (const side of [-1, 1]) {
-    // 0 : rien, 1 : extérieur, 2 : corde.
-    const marks = new Uint8Array(N);
-    const mark = (from: number, to: number, value: number) => {
-      for (let i = Math.round(from); i <= to; i++) marks[index(i)] = Math.max(marks[index(i)], value);
-    };
-    for (const b of bends) {
-      const length = (b.end - b.start) * step;
-      if (b.side === side) {
-        mark(b.start + (b.apex - b.start) * 0.35, b.apex + (b.end - b.apex) * 0.75, 2);
-      } else {
-        mark(b.end - 20 / step, b.end + Math.min(26 + length * 0.12, 46) / step, 1);
-        if (b.peak > 1 / 150) mark(b.start - 24 / step, b.start + 8 / step, 1);
-      }
-    }
-    for (const [from, to] of side < 0 ? LEFT_KERBS : RIGHT_KERBS) mark(from / step, to / step, 1);
-    // Deux marques séparées de moins de 10 m forment un seul vibreur ; les bouts de moins de 14 m sautent.
-    const first = marks.indexOf(0);
-    let start = -1;
-    let gap = 0;
-    let best = 0;
-    for (let i = 1; i <= N; i++) {
-      const value = i < N ? marks[index(first + i)] : 0;
-      if (value) {
-        if (start < 0) {
-          start = i;
-          best = value;
-        }
-        best = Math.max(best, value);
-        gap = 0;
-      } else if (start >= 0 && (++gap > 10 / step || i === N)) {
-        const end = i - gap;
-        if ((end - start) * step > 14) {
-          kerbs.push({ start: first + start, end: first + end, side, kind: best === 2 ? 'inside' : 'outside' });
-        }
-        start = -1;
-        gap = 0;
-      }
-    }
-  }
-  return kerbs;
+/** Vibreurs du vrai circuit. */
+function findKerbs(step: number): Kerb[] {
+  const on = (side: number) => ([from, to]: readonly [number, number]) => ({ start: from / step, end: to / step, side });
+  return [...LEFT_KERBS.map(on(-1)), ...RIGHT_KERBS.map(on(1))];
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TRACK_LENGTH_M } from '../circuit';
 import type { TelemetrySample } from '../telemetry';
 import { clamp, ease, mix, seeded, smoothstep, type Pt } from './math';
-import { facesTrack } from './edges';
+import { crossings, facesTrack } from './edges';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
 import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE } from './kit';
 import { canvasTexture, geometryFrom, gridIndex, mergeStatic } from './meshes';
@@ -343,9 +343,9 @@ export function buildModel(
       // La piste de la maquette est élargie : le tablier est plus haut que le vrai pour laisser passer la voiture.
       shell.solid.place([(ax + bx) / 2, groundRange(bridge).max / BUILDING_SCALE, (az + bz) / 2], -Math.atan2(bz - az, bx - ax));
       buildBridge(shell.solid, Math.hypot(bx - ax, bz - az), 8.2, 8, MODEL_PALETTE);
-      const [cx, cz] = [(ax + bx) / 2 / M, (az + bz) / 2 / M];
-      const start = at(path, 0);
-      if (Math.hypot(cx - start[0], cz - start[1]) > 2) continue;
+      const start = crossings(track, bridge).find(({ u }) => Math.min(u, N - u) * step < 60);
+      if (!start) continue;
+      const [cx, cz] = at(path, start.u);
       // Les feux du départ : cinq boîtiers étroits pendus sous la passerelle de la ligne droite des stands.
       const t = dir(path, 0, 12);
       const rack = group(fixed);
@@ -353,10 +353,10 @@ export function buildModel(
       rack.rotation.y = -Math.atan2(t[1], t[0]);
       for (let i = 0; i < 5; i++) {
         const z = (i - 2) * 0.05 - 0.05;
-        addMesh(rack, box(0.03, 0.14, 0.036), ink, [0, -0.07, z]);
+        addMesh(rack, box(0.03, 0.14, 0.036), ink, [-0.042, -0.068, z]);
         for (const y of [-0.035, -0.07, -0.105]) {
           for (const s of [-1, 1]) {
-            const lamp = addMesh(rack, new THREE.CylinderGeometry(0.014, 0.014, 0.006, 12), lamps, [s * 0.017, y, z], false);
+            const lamp = addMesh(rack, new THREE.CylinderGeometry(0.014, 0.014, 0.006, 12), lamps, [-0.042 + s * 0.017, y, z], false);
             lamp.rotation.z = Math.PI / 2;
           }
         }
