@@ -15,7 +15,7 @@ type Offset = number | ((k: number) => number);
 type RibbonOptions = { shadow?: boolean; cols?: number; tile?: number; parent?: THREE.Object3D };
 
 /** Tribune de la maquette ; `down` va de 0 (debout) à 1 (rentrée dans le sol). */
-export type Stand = { mesh: THREE.Mesh; x: number; z: number; down: number };
+export type Stand = { mesh: THREE.Mesh; name: string; x: number; z: number; down: number };
 
 export const standard = (color: THREE.ColorRepresentation, roughness = 0.7, envMapIntensity = 0.62) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity });
@@ -324,7 +324,7 @@ export function buildModel(
       const mesh = addMesh(scene, standGeometry(s.l, s.d, 8), seats[hasDarkSeats(s.n) ? 1 : 0], [fx / M, max, fz / M]);
       mesh.scale.set(1 / M, BUILDING_SCALE, 1 / M);
       mesh.rotation.y = Math.atan2(-c, -d);
-      stands.push({ mesh, x: s.x / M, z: s.z / M, down: 0 });
+      stands.push({ mesh, name: s.n, x: s.x / M, z: s.z / M, down: 0 });
     }
   }
   {

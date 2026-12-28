@@ -18,8 +18,12 @@ import type { Decor, Quality, SceneData, SceneProject } from './types';
 
 /** Sous cette largeur, le texte passe sous la scène (même valeur que HomeStage.module.css). */
 const NARROW = 820;
-/** Téléphone : un bouton fait avancer d'étape en étape, à la place du défilement (même condition que HomeStage.module.css). */
-const GUIDED = `(max-width: ${NARROW}px) and (pointer: coarse)`;
+/** Téléphone (même condition que HomeStage.module.css). */
+const TOUCH = `(max-width: ${NARROW}px) and (pointer: coarse)`;
+/** Ordinateur (même condition que AdvanceCursor.tsx). */
+const MOUSE = '(hover: hover) and (pointer: fine)';
+/** Un bouton fait avancer d'étape en étape, à la place du défilement (même condition que app/globals.css). */
+const GUIDED = `${TOUCH}, ${MOUSE}`;
 /** Au-delà de ce saut (en sections), la caméra s'envole au lieu de suivre la piste à toute allure. */
 const JUMP = 1.6;
 /** Durée d'une image au-dessus de laquelle la définition baisse d'un cran (ms) : sous 45 images par seconde. */
@@ -50,6 +54,8 @@ type Trip = {
   from: Shot;
   car: { distance: number; scale: number };
   raised: { screen: number; cards: number }[];
+  /** Tribune cachée à l'arrivée : où elle en était. */
+  sunk: number;
   progress: number;
   duration: number;
   /** Le texte s'efface d'abord : la caméra attend. */
@@ -60,7 +66,7 @@ type Trip = {
 export type Pace = 'still' | 'moving' | 'fast';
 
 /**
- * Trajet lancé par le bouton du téléphone : c'est lui qui fait défiler la page. Il rejoint vite `start`, la fin
+ * Trajet lancé par le bouton : c'est lui qui fait défiler la page. Il rejoint vite `start`, la fin
  * de l'étape quittée (part `lead` de la durée), puis suit la route jusqu'à `to`.
  */
 type Leg = { section: number; from: number; start: number; to: number; lead: number; progress: number; duration: number; pace: Pace };
@@ -74,14 +80,14 @@ type Moment = { section: number; travel: number; plan: number };
 const HOME_REST = 0.06;
 /** La caméra plonge vers le virage survolé quand la voiture en est à ce temps (s). */
 const DIVE_AHEAD = 0.4;
-/** Téléphone : temps passé devant l'écran géant avant de glisser vers les captures, puis durée du glissement (s). */
+/** Temps passé devant l'écran géant avant de glisser vers les captures, puis durée du glissement (s). */
 const SCREEN_TIME = 6;
 const GLIDE_TIME = 2.5;
 /** Téléphone : hauteur à garder pour la scène, en part de la largeur, et crans de texte resserré pour y arriver. */
 const SCENE_SHARE = 0.42;
 const DENSEST = 4;
 /**
- * Téléphone : les textes ne défilent pas par-dessus la scène, ils s'effacent et apparaissent sur place. Part de la
+ * Avec le bouton, les textes ne défilent pas par-dessus la scène, ils s'effacent et apparaissent sur place. Part de la
  * fenêtre à parcourir pour qu'un texte disparaisse en partant, apparaisse en arrivant, et pour que les pastilles
  * de la carte s'éteignent : avant que la caméra ne les emmène sur la liste.
  */
@@ -93,14 +99,19 @@ const PIN_RADIUS = 18;
 const PIN_GAP = 2;
 /** Hauteur de carte (px) à partir de laquelle les pastilles ont leur taille normale. */
 const PIN_MAP = 210;
-/** Téléphone : au-delà de cette distance entre deux étapes (m), la voiture passe en accéléré. */
+/** Trajet au bouton : au-delà de cette distance entre deux étapes (m), la voiture passe en accéléré. */
 const FAST_FROM = 1000;
 /**
  * Marge (px) pour reconnaître le début d'une section : le téléphone arrondit le défilement au pixel physique,
  * et peut s'arrêter une fraction de pixel avant l'endroit demandé.
  */
 const SCROLL_SLACK = 2;
-/** Téléphone : durée du mouvement de caméra autour du tour complet (s). */
+/**
+ * Tribune du Complexe du Lycée, en travers derrière celle de la ligne droite : vues de l'arrivée, l'une semble
+ * traverser l'autre. Elle rentre dans le sol pour ce plan-là.
+ */
+const STAND_BEHIND_FINISH = 'B';
+/** Durée du mouvement de caméra autour du tour complet (s). */
 const ORBIT_TIME = 14;
 /** Attente la plus longue du premier clip une fois la voiture prête (ms). */
 const FIRST_CLIP_WAIT = 1500;
@@ -248,6 +259,8 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   let trip: Trip | null = null;
   let lastShot: Shot | null = null;
   let lastCar = { distance: 0, scale: 0.1 };
+  /** Enfoncement de la tribune cachée à l'arrivée, de 0 à 1. */
+  let sunk = 0;
   let pins: HTMLElement[] = [];
   let pinLayer: HTMLElement | null = null;
   let veil: HTMLElement | null = null;
@@ -481,7 +494,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     lastShot = shot;
 
     /* Écrans, captures et tribunes. */
-    for (const stand of model.stands) stand.down = 0;
+    sunk = section === FINISH ? 1 : section === TOUR ? eased : 0;
+    if (trip) sunk = mix(trip.sunk, sunk, landed);
+    for (const stand of model.stands) stand.down = stand.name === STAND_BEHIND_FINISH ? sunk : 0;
     stations.forEach((station, i) => {
       const current = i === section - 1;
       let present = 0;
@@ -646,6 +661,9 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     trip = null;
     host.append(canvas);
     const guided = window.matchMedia(GUIDED);
+    const touch = window.matchMedia(TOUCH);
+    /** Le curseur-bouton, dont l'anneau se remplit pendant les trajets. */
+    const cursor = root.querySelector<HTMLElement>('[data-stage="cursor"]');
 
     /* ——— Mise en page ——— */
     /** Début, hauteur et part de chaque section avant le départ vers la suivante. */
@@ -653,7 +671,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     /** Téléphone : resserre le texte de chaque étape jusqu'à ce que la scène ait assez de place. */
     const makeRoom = () => {
       texts.forEach((text, i) => {
-        if (!guided.matches) {
+        if (!touch.matches) {
           delete text.dataset.dense;
           return;
         }
@@ -664,7 +682,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
           if (room >= width * SCENE_SHARE) break;
         }
       });
-      pinScale = guided.matches ? clamp(map.offsetHeight / PIN_MAP, 0.75, 1) : 1;
+      pinScale = touch.matches ? clamp(map.offsetHeight / PIN_MAP, 0.75, 1) : 1;
       pinLayer?.style.setProperty('--pin-scale', String(pinScale));
     };
     const layout = () => {
@@ -694,12 +712,13 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         const tail = parseFloat(getComputedStyle(section).paddingBottom);
         return { top: section.offsetTop, height: h, hold: (h - tail - height) / h };
       });
+      stayInPlace();
       fade();
       invalidate();
     };
 
     /** Textes : ils s'effacent en quittant l'écran, avec le voile blanc qui les porte. */
-    /** Décalage (px) qui retient chaque texte à sa place, sur téléphone. */
+    /** Décalage (px) qui retient chaque texte à sa place, avec le bouton. */
     const held = texts.map(() => 0);
     const fade = () => {
       const inPlace = guided.matches && !calm;
@@ -760,6 +779,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         from: { ...from, position: camera.position.clone(), target: from.target.clone() },
         car: lastCar,
         raised: stations.map((s) => ({ ...s.raised })),
+        sunk,
         progress: 0,
         duration,
         waiting: false,
@@ -795,7 +815,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       flight.waiting = false;
     };
 
-    /* ——— Téléphone : avancer au bouton ——— */
+    /* ——— Avancer au bouton ——— */
     let leg: Leg | null = null;
     /** Avancement de l'étape quittée par un dézoom : elle reste figée ainsi pendant qu'on s'éloigne. */
     let departPlan: number | null = null;
@@ -803,6 +823,24 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
     let stay = 0;
     /** Dernier défilement connu à une étape : on n'y corrige rien. */
     let parked = -1;
+    /** Même endroit, en position dans les sections : leur hauteur suit celle de la fenêtre. */
+    let parkedAt = -1;
+    const park = () => {
+      parked = window.scrollY;
+      parkedAt = readScroll();
+    };
+    /** Fenêtre redimensionnée : on reste à la même étape, ou on arrive tout de suite à celle qu'on visait. */
+    const stayInPlace = () => {
+      if (!guided.matches || trip || parkedAt < 0) return;
+      const goal = leg ? leg.section : parkedAt;
+      const section = Math.floor(goal);
+      const top = bounds[section].top + (goal - section) * bounds[section].height;
+      if (Math.abs(top - (leg?.to ?? parked)) <= SCROLL_SLACK) return;
+      leg = null;
+      scrollToNow(top);
+      position = goal;
+      park();
+    };
     let placeKey = '';
     const scrollRoom = (section: number) => bounds[section].hold * bounds[section].height;
     const driveTo = (section: number, top = bounds[section].top) => {
@@ -844,7 +882,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         else scrollToNow(mix(start, to, clamp((progress - lead) / (1 - lead))));
         if (progress >= 1) {
           leg = null;
-          parked = window.scrollY;
+          park();
         }
         stay = 0;
         return;
@@ -860,14 +898,17 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         else driveTo(section, bounds[section].top + scrollRoom(section));
         return;
       }
-      parked = window.scrollY;
+      park();
       if (calm || section === 0 || section === FINISH) return;
       stay += seconds;
       const reveal = section === TOUR ? stay / ORBIT_TIME : ease((stay - SCREEN_TIME) / GLIDE_TIME);
       const top = bounds[section].top + clamp(reveal) * scrollRoom(section);
-      if (top > window.scrollY + 0.5) scrollToNow(top);
+      if (top <= window.scrollY + 0.5) return;
+      scrollToNow(top);
+      park();
     };
     const reportPlace = () => {
+      if (leg || trip) cursor?.style.setProperty('--progress', (leg?.progress ?? trip?.progress ?? 0).toFixed(3));
       const section = leg?.section ?? momentAt(readScroll()).section;
       const pace = leg?.pace ?? (trip ? 'moving' : 'still');
       const key = `${section},${pace}`;
@@ -898,6 +939,17 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
           section.tabIndex = -1;
           section.focus({ preventScroll: true });
         });
+      },
+      { signal },
+    );
+
+    // Au clavier, Tab peut mener dans une autre étape : la caméra y va aussi.
+    main.addEventListener(
+      'focusin',
+      ({ target }) => {
+        if (!guided.matches || leg || trip || !(target instanceof Element) || !target.matches(':focus-visible')) return;
+        const section = sections.find((s) => s !== target && s.contains(target));
+        if (section && sections.indexOf(section) !== Math.floor(parkedAt)) void travelTo(section);
       },
       { signal },
     );
@@ -1006,7 +1058,10 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
         return;
       }
       if (!root.dataset.reading) guide(elapsed);
-      else leg = null;
+      else {
+        leg = null;
+        park();
+      }
       reportPlace();
       following = leg !== null || (following && Math.abs(readScroll() - position) > 1e-3);
       const goal = readScroll();
