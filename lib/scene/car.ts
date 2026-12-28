@@ -164,16 +164,24 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
     });
     const lamp = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true });
 
-    const add = (parent: THREE.Object3D, name: string, material: THREE.Material, solid = true) => {
+    const add = (parent: THREE.Object3D, name: string, material: THREE.Material, solid = true, shading = solid) => {
       const mesh = new THREE.Mesh(geometries.get(name), material);
       mesh.receiveShadow = solid;
-      mesh.castShadow = solid && casting;
-      if (solid) solids.push(mesh);
+      // Dessinée en premier : ce qu'elle cache n'est pas calculé.
+      if (solid) mesh.renderOrder = -20;
+      mesh.castShadow = shading && casting;
+      if (shading) solids.push(mesh);
       parent.add(mesh);
       return mesh;
     };
     add(group, 'body', paint);
-    add(group, 'trim', parts);
+    // Pour l'ombre, un simple plancher remplace les pièces intérieures, qui doubleraient son coût.
+    add(group, 'trim', parts, true, false);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(4, 0.5, 1.5), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    floor.position.set(-0.05, 0.6, 0);
+    floor.castShadow = casting;
+    solids.push(floor);
+    group.add(floor);
     add(group, 'tail', tail, false);
     add(group, 'lamp', lamp, false).renderOrder = 2;
     add(group, 'glazing', glass, false).renderOrder = 1;

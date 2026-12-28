@@ -4,6 +4,7 @@ import type { TelemetrySample } from '../telemetry';
 import { clamp, ease, mix, seeded, smoothstep, type Pt } from './math';
 import { crossings, facesTrack } from './edges';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
+import { matte } from './matte';
 import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE } from './kit';
 import { canvasTexture, geometryFrom, gridIndex, mergeStatic } from './meshes';
 import { buildAtlas, createParts } from './parts';
@@ -23,6 +24,9 @@ export type Stand = { mesh: THREE.Mesh; name: string; x: number; z: number; down
 
 export const standard = (color: THREE.ColorRepresentation, roughness = 0.7, envMapIntensity = 0.62) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity });
+
+/** Matière mate de la maquette. */
+const flat = (color: THREE.ColorRepresentation, ambience = 0.62) => matte({ color }, ambience, 'studio');
 
 export const addMesh = (
   parent: THREE.Object3D,
@@ -128,9 +132,9 @@ export function buildModel(
   scene.add(sun, sun.target);
 
   const ink = standard('#141414', 0.7, 0.35);
-  const white = standard('#ffffff', 0.8);
+  const white = flat('#ffffff');
   /** Tout ce qui est construit : une seule matière, teintée par sommet. */
-  const built = standard('#ffffff', 0.85, 0.7);
+  const built = flat('#ffffff', 0.7);
   built.vertexColors = true;
   built.map = buildAtlas(anisotropy);
   /** Décor immobile, fusionné par matière. */
@@ -208,11 +212,11 @@ export function buildModel(
   };
 
   /* ——— Piste, bacs à graviers, vibreurs et rails ——— */
-  ribbon(0, N, -HALF_WIDTH, HALF_WIDTH, 0.03, standard('#101010', 0.9, 0.22), { shadow: true });
+  ribbon(0, N, -HALF_WIDTH, HALF_WIDTH, 0.03, flat('#101010', 0.22), { shadow: true });
   const edge = new THREE.MeshBasicMaterial({ color: '#d8d8d6' });
   for (const s of [-1, 1]) ribbon(0, N, s * (HALF_WIDTH - 0.022), s * (HALF_WIDTH - 0.038), 0.034, edge);
   {
-    const gravel = standard('#e3d6b8', 1, 0.5);
+    const gravel = flat('#e3d6b8', 0.5);
     const free = smoothFreeWidth(decor.free);
     const freeAt = (u: number, side: number) => {
       const i = Math.round(track.index(u) / 4) % (free.length / 2);
@@ -231,7 +235,7 @@ export function buildModel(
     }
   }
   {
-    const kerb = standard('#ffffff');
+    const kerb = flat('#ffffff');
     kerb.map = canvasTexture(8, 64, anisotropy, (ctx, w, h) => {
       ctx.fillStyle = '#c4161c';
       ctx.fillRect(0, 0, w, h);
@@ -272,7 +276,7 @@ export function buildModel(
         if (i < line.length - 2) index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
       }
     }
-    const rail = standard('#cfcdc6', 0.8);
+    const rail = flat('#cfcdc6');
     rail.side = THREE.DoubleSide;
     addMesh(fixed, geometryFrom({ position, index }), rail).receiveShadow = false;
   }
@@ -521,7 +525,7 @@ export function addModelTrees(model: Model, { path, groundDistance }: Track, dec
     }
   }
 
-  const material = foliageMaterial(anisotropy, 0.75);
+  const material = foliageMaterial(anisotropy, (options) => matte(options, 0.75, 'studio'));
   const placed = new THREE.Object3D();
   SPECIES.forEach((species, k) => {
     // Un pin et un arbre élancé pour trois arbres ronds.

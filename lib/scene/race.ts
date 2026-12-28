@@ -4,11 +4,15 @@ import type { Car } from './car';
 import type { CarPose } from './drive';
 import type { LapFrame } from './lapData';
 import { clamp, wrapAngle } from './math';
+import { whenIdle } from './pace';
 import { buildRealWorld, type RealWorld } from './realWorld';
 import type { Track } from './track';
 import type { Decor, Quality } from './types';
 
 export type RaceView = 'chase' | 'heli';
+/** Morceaux de décor envoyés d'un coup à la carte graphique. */
+const WARM_BATCH = 8;
+
 type RaceViewport = Viewport & { canvasHeight: number; narrow: boolean };
 
 /**
@@ -18,6 +22,9 @@ type RaceViewport = Viewport & { canvasHeight: number; narrow: boolean };
 export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, car: Car, quality: Quality) {
   const camera = new THREE.PerspectiveCamera(50, 1, 0.3, 4000);
   let world: RealWorld | null = null;
+  /** Le circuit est déjà sur la carte graphique, ou à l'écran. */
+  let warm = false;
+  const focus = new THREE.Vector3();
   /** Position lissée de la caméra ; null : à replacer d'un coup derrière la voiture. */
   let rig: { yaw: number; y: number; lean: number; dip: number } | null = null;
 
@@ -26,13 +33,66 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
     run();
     renderer.toneMapping = THREE.NoToneMapping;
   };
-  const prepare = () => {
-    if (!world) {
-      const built = buildRealWorld(renderer, track, decor, quality);
-      world = built;
-      withToneMapping(() => void renderer.compileAsync(built.scene, camera).catch(() => undefined));
+  /** Construction en cours, étape par étape. */
+  const building = buildRealWorld(renderer, track, decor, quality);
+  /** Avance d'une étape ; vrai quand le circuit est prêt. */
+  const build = () => {
+    if (world) return true;
+    const step = building.next();
+    if (!step.done) return false;
+    world = step.value;
+    const { scene } = step.value;
+    withToneMapping(() => {
+      for (const part of [scene, car.group]) void renderer.compileAsync(part, camera, scene).catch(() => undefined);
+    });
+    return true;
+  };
+  const prepare = (): RealWorld => {
+    while (!build());
+    return world as RealWorld;
+  };
+
+  /** Remet en vue ce que la mise en chauffe a caché. */
+  let unveil: (() => void) | null = null;
+  /**
+   * Envoie le circuit à la carte graphique par petits lots, dans une image de quelques pixels jamais montrée :
+   * sinon, chaque morceau de décor partirait au moment où il entre dans le champ, avec un à-coup.
+   */
+  const warmUp = async ({ scene }: RealWorld) => {
+    const parts: { mesh: THREE.Object3D; visible: boolean; culled: boolean }[] = [];
+    scene.traverse((mesh) => {
+      if (mesh instanceof THREE.Mesh) parts.push({ mesh, visible: mesh.visible, culled: mesh.frustumCulled });
+    });
+    const target = new THREE.WebGLRenderTarget(4, 4, { colorSpace: THREE.SRGBColorSpace });
+    // Mêmes nuanceurs que pour l'écran.
+    Object.assign(target, { isXRRenderTarget: true });
+    for (const { mesh } of parts) mesh.visible = false;
+    unveil = () => {
+      for (const { mesh, visible, culled } of parts) {
+        mesh.visible = visible;
+        mesh.frustumCulled = culled;
+      }
+      unveil = null;
+      target.dispose();
+    };
+    for (let i = 0; i < parts.length; i += WARM_BATCH) {
+      await whenIdle();
+      if (!unveil) return;
+      const batch = parts.slice(i, i + WARM_BATCH);
+      for (const { mesh } of batch) {
+        mesh.visible = true;
+        mesh.frustumCulled = false;
+      }
+      const { needsUpdate } = renderer.shadowMap;
+      renderer.shadowMap.needsUpdate = false;
+      renderer.setRenderTarget(target);
+      withToneMapping(() => renderer.render(scene, camera));
+      renderer.setRenderTarget(null);
+      renderer.shadowMap.needsUpdate = needsUpdate;
+      for (const { mesh } of batch) mesh.visible = false;
     }
-    return world;
+    unveil();
+    warm = true;
   };
 
   const still = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -56,8 +116,17 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
   };
 
   return {
-    isReady: () => world !== null,
+    isWarm: () => warm,
     prepare,
+    /** Construit le circuit par étapes, avec une `pause` entre deux pour laisser vivre la page. */
+    async prepareInSteps(pause: () => Promise<void>) {
+      do await pause();
+      while (!build());
+    },
+    /** Envoie à l'avance le circuit construit à la carte graphique. */
+    async warm() {
+      if (!warm) await warmUp(prepare());
+    },
     resetCamera() {
       rig = null;
     },
@@ -67,6 +136,8 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
      */
     render(frame: LapFrame, dt: number, view: RaceView, viewport: RaceViewport, driven: CarPose | null, lit: number) {
       const { scene, carAt, follow, setLights } = prepare();
+      unveil?.();
+      warm = true;
       setLights(lit);
       const { step, trackHeight } = track;
       const heli = view === 'heli';
@@ -114,7 +185,9 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
       const raise = narrow ? 0.17 : heli ? 0 : 0.07;
       camera.setViewOffset(width, height, 0, height * raise, width, height);
 
-      follow(car.group.position, camera.position, heli ? 75 : 48);
+      // Les ombres sont calculées devant la voiture : derrière la caméra, personne ne les voit.
+      const lead = heli ? 12 : 24;
+      follow(focus.set(p[0] + cx * lead, p[1], p[2] + cz * lead), camera.position, heli ? 72 : 36);
       renderer.shadowMap.needsUpdate = true;
       withToneMapping(() => renderer.render(scene, camera));
     },

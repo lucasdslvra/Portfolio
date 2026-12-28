@@ -48,16 +48,21 @@ function leafTexture(anisotropy: number): THREE.CanvasTexture {
 type Look = { light: string; dark: string; trunk: string };
 
 /** Matière commune à toutes les espèces. Au loin, les feuilles gardent leur densité au lieu de s'effacer. */
-export function foliageMaterial(anisotropy: number, envMapIntensity: number): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({
+export function foliageMaterial<T extends THREE.Material>(
+  anisotropy: number,
+  create: (options: { map: THREE.Texture; vertexColors: boolean; alphaTest: number; side: THREE.Side }) => T,
+): T {
+  const material = create({
     map: leafTexture(anisotropy),
     vertexColors: true,
     alphaTest: 0.42,
     side: THREE.DoubleSide,
-    roughness: 1,
-    envMapIntensity,
   });
-  material.onBeforeCompile = (shader) => {
+  const lit = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => `${key}-foliage`;
+  material.onBeforeCompile = (shader, renderer) => {
+    lit.call(material, shader, renderer);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <alphatest_fragment>',
