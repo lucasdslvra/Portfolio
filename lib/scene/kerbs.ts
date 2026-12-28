@@ -1,5 +1,5 @@
 /**
- * Bords de piste relevés sur la vidéo embarquée (public/clips/tour.mp4), en mètres le long de l'axe depuis la
+ * Bords de piste relevés sur la vidéo embarquée (public/clips/tour.mp4) et sur des photos de 2023, en mètres le long de l'axe depuis la
  * ligne d'arrivée ; une bande peut enjamber la ligne.
  */
 
@@ -13,8 +13,11 @@ export const RIGHT_KERBS: readonly (readonly [number, number])[] = [
   [3441, 3474], [3792, 3864], [4055, 4080], [4163, 4188], [4206, 4580],
 ];
 
-/** Bande peinte, seule au bord de la piste ou derrière un vibreur ; `width` : largeur visible (m). */
-export type PaintedStrip = { from: number; to: number; side: number; width: number; color: 'blue' | 'green' };
+/**
+ * Bande peinte, seule au bord de la piste ou derrière un vibreur ; `width` : largeur visible (m), dont `triangles`
+ * mètres de vert à dents blanches contre le vibreur.
+ */
+export type PaintedStrip = { from: number; to: number; side: number; width: number; color: 'blue' | 'green'; triangles?: number };
 export const PAINTED_STRIPS: readonly PaintedStrip[] = [
   { from: 197, to: 227, side: -1, width: 1.5, color: 'blue' },
   { from: 355, to: 384, side: -1, width: 1.5, color: 'green' },
@@ -31,6 +34,7 @@ export const PAINTED_STRIPS: readonly PaintedStrip[] = [
   { from: 3879, to: 4053, side: -1, width: 1.3, color: 'green' },
   { from: 4091, to: 4163, side: -1, width: 1.3, color: 'blue' },
   { from: 4188, to: 4204, side: -1, width: 1.5, color: 'green' },
+  { from: 4236, to: 4400, side: -1, width: 0.8, color: 'blue' },
   { from: -165, to: 160, side: 1, width: 5.5, color: 'blue' },
   { from: 270, to: 334, side: 1, width: 3, color: 'blue' },
   { from: 462, to: 544, side: 1, width: 1, color: 'blue' },
@@ -41,5 +45,8 @@ export const PAINTED_STRIPS: readonly PaintedStrip[] = [
   { from: 2767, to: 2811, side: 1, width: 3, color: 'blue' },
   { from: 2845, to: 2950, side: 1, width: 3, color: 'blue' },
   { from: 3262, to: 3363, side: 1, width: 2.5, color: 'blue' },
-  { from: 4209, to: 4279, side: 1, width: 1.5, color: 'green' },
+  { from: 4209, to: 4284, side: 1, width: 2.6, color: 'blue', triangles: 1.2 },
 ];
+
+/** Dégagement goudronné à la corde du dernier virage, à gauche, peint aux couleurs du drapeau français (m). */
+export const FLAG_APRON = { from: 4204, to: 4262, flag: [4214, 4238] as const };

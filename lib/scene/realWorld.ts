@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { facesTrack, HALF_WIDTH, KERB_WIDTH, trackEdges } from './edges';
 import { clamp, mix, seeded, smoothstep, type Pt } from './math';
-import { PAINTED_STRIPS } from './kerbs';
+import { FLAG_APRON, PAINTED_STRIPS } from './kerbs';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
 import {
   buildBridge,
@@ -354,8 +354,27 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       }),
       2,
     );
-    const blue = painted(standard({ color: '#2795b8', roughness: 0.85 }), 1);
-    const green = painted(standard({ color: '#2f8a63', roughness: 0.85 }), 1);
+    const blue = painted(standard({ color: '#2a90c8', roughness: 0.85 }), 1);
+    const green = painted(standard({ color: '#25905f', roughness: 0.85 }), 1);
+    const teeth = painted(
+      standard({
+        map: texture(64, 256, (ctx, w, h) => {
+          ctx.fillStyle = '#25905f';
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = '#eeedea';
+          // Trois dents blanches, puis un vide.
+          for (const y of [0.08, 0.26, 0.44]) {
+            ctx.beginPath();
+            ctx.moveTo(0, y * h);
+            ctx.lineTo(w, y * h);
+            ctx.lineTo(w, (y + 0.13) * h);
+            ctx.fill();
+          }
+        }),
+        roughness: 0.85,
+      }),
+      2,
+    );
     for (const { start, end, side, kind } of kerbs) {
       const length = (end - start) * step;
       const toEnd = (k: number) => Math.min(k, 1 - k) * length;
@@ -372,14 +391,38 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     }
     // Bandes peintes du vrai circuit, seules ou derrière un vibreur.
     const onKerb = (u: number, side: number) => kerbs.some((k) => k.side === side && index(u - k.start) <= k.end - k.start);
-    for (const { from, to, side, width, color } of PAINTED_STRIPS) {
+    for (const { from, to, side, width, color, triangles = 0 } of PAINTED_STRIPS) {
       const outer = (k: number) => {
         const u = mix(from, to, k) / step;
         const room = Math.min(width + (onKerb(u, side) ? KERB_WIDTH : 0), Math.max(0.02, freeWidth(u, side) - HALF_WIDTH - 1));
         return side * (HALF_WIDTH + room * smoothstep(0, 12, Math.min(k, 1 - k) * (to - from)));
       };
       ribbon(from / step, to / step, side * HALF_WIDTH, outer, 0.008, color === 'blue' ? blue : green, { step: 0.5 });
+      if (!triangles) continue;
+      const inner = side * (HALF_WIDTH + KERB_WIDTH - 0.05);
+      ribbon(from / step, to / step, inner, inner + side * triangles, 0.012, teeth, { tile: [triangles, 6], step: 0.5 });
     }
+  }
+
+  /* Grille de départ : emplacements en quinconce, la pole à gauche ; et le dégagement tricolore du dernier virage. */
+  {
+    for (let i = 0; i < 24; i++) {
+      const side = i % 2 ? 1 : -1;
+      const front = -(4 + i * 7.4) / step;
+      const [near, far] = [side * 1.4, side * 4];
+      ribbon(front - 0.2 / step, front, near, far, 0.012, white);
+      ribbon(front - 3 / step, front, far - side * 0.1, far, 0.012, white);
+    }
+    const { from, to, flag } = FLAG_APRON;
+    const width = (k: number) => 5.6 * smoothstep(0, 0.22, k) * (1 - smoothstep(0.35, 1, k)) + 0.6;
+    const apron = painted(standard({ map: asphalt, color: '#a8a8aa', roughness: 0.95 }, 0.35), 1);
+    // Au ras du vibreur, puis un peu relevé pour passer au-dessus de l'herbe de l'autre branche du virage.
+    const beside = -HALF_WIDTH - KERB_WIDTH;
+    ribbon(from / step, to / step, -HALF_WIDTH, (k) => Math.max(beside - 0.1, -HALF_WIDTH - width(k)), 0.004, apron);
+    ribbon(from / step, to / step, beside, (k) => Math.min(beside - 0.02, -HALF_WIDTH - width(k)), 0.05, apron, { cols: 4, rise: 0.12 });
+    ['#2a90c8', '#f1f0ec', '#c4261c'].forEach((color, i) => {
+      ribbon(flag[0] / step, flag[1] / step, -8.4 - i * 1.2, -9.6 - i * 1.2, 0.2, painted(standard({ color, roughness: 0.85 }), 3), { step: 0.5 });
+    });
   }
 
   /* Bacs à graviers : du bas-côté jusqu'au rail réel. */
@@ -423,7 +466,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     const tyres = standard({
       // De haut en bas : bande colorée côté piste, dessus des piles, pneus nus à l'arrière.
       map: texture(512, 128, (ctx, w) => {
-        const belt = ['#2a7fae', '#2a7fae', '#2c6a4c', '#2c6a4c', '#2a7fae', '#e4e2da', '#2c6a4c', '#2c6a4c'];
+        const belt = ['#3389c4', '#37825a', '#3389c4', '#37825a', '#3389c4', '#37825a', '#3389c4', '#37825a'];
         belt.forEach((color, i) => {
           ctx.fillStyle = color;
           ctx.fillRect(i * 64, 0, 64, 56);
@@ -578,9 +621,15 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const pits = Math.min(u, N - u) * step < 230 && distance < 26;
       return pits || decor.stands.some((s) => Math.hypot(s.x - x, s.z - z) < s.l / 2 + 14);
     };
+    /** Début du mur des stands, protégé par des blocs bleus et verts. */
+    const paddedPits = ([x, z]: Pt) => {
+      const { u, distance, side } = nearest(x, z);
+      const before = (N - u) * step;
+      return side < 0 && distance < 16 && before > 100 && before < 215;
+    };
     for (const l of decor.rails) {
       const points = resample(l, 5);
-      const kinds = points.map((p) => (facesBend(p) ? 'tyres' : facesPublic(p) ? 'public' : 'rail'));
+      const kinds = points.map((p) => (facesBend(p) || paddedPits(p) ? 'tyres' : facesPublic(p) ? 'public' : 'rail'));
       for (let i = 0; i < points.length; ) {
         let j = i;
         while (j + 1 < points.length && kinds[j + 1] === kinds[i]) j++;
@@ -591,7 +640,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
           const [nx, nz] = sideways(part, m);
           const { u } = nearest(...part[m]);
           const toTrack = Math.sign((path[u][0] * M - part[m][0]) * nx + (path[u][1] * M - part[m][1]) * nz) || 1;
-          if (kinds[i] === 'tyres') barrier(part, tyreWall(toTrack), 1.15, tyres, 16);
+          if (kinds[i] === 'tyres') barrier(part, tyreWall(toTrack), 1.15, tyres, 20);
           else if (kinds[i] === 'public') {
             barrier(part, WALL, 0.3, wall, 5);
             fence(part, toTrack);
@@ -647,13 +696,33 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
   let startBridge = { u: 0, ground: trackHeight(0) };
   {
     const banner = standard({
-      map: texture(1024, 64, (ctx, w, h) => {
+      map: texture(1024, 128, (ctx, w, h) => {
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = '#1b1c1e';
-        ctx.font = `italic 700 54px ${tvFont()}`;
-        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('Magny-Cours', w / 2, h / 2 + 3);
+        ctx.font = `italic 700 84px ${tvFont()}`;
+        ctx.fillText('Magny-Cours', 372, h * 0.42);
+        ctx.font = `italic 500 22px ${tvFont()}`;
+        ctx.fillText('INTERNATIONAL CIRCUIT / NEVERS FRANCE', 366, h * 0.85);
+        // Écusson, à gauche du nom.
+        ctx.beginPath();
+        ctx.moveTo(268, 16);
+        ctx.quadraticCurveTo(308, 4, 348, 16);
+        ctx.quadraticCurveTo(352, 78, 308, 116);
+        ctx.quadraticCurveTo(264, 78, 268, 16);
+        ctx.fill();
+      }, false),
+      transparent: true,
+      depthWrite: false,
+    });
+    // Bardage : tôle à nervures horizontales.
+    const ribs = standard({
+      map: texture(8, 128, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        for (let y = 6; y < h; y += 12) {
+          ctx.fillStyle = 'rgba(40,44,50,.32)';
+          ctx.fillRect(0, y, w, 3);
+        }
       }, false),
       transparent: true,
       depthWrite: false,
@@ -674,9 +743,12 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       group.rotation.y = angle;
       fixed.add(group);
       for (const s of [-1, 1]) {
-        const face = add(group, new THREE.PlaneGeometry(22, 1.3), banner, 0, deck + 0.15, s * 1.86);
-        face.rotation.set(s * 0.12, s < 0 ? Math.PI : 0, 0, 'YXZ');
-        face.castShadow = false;
+        for (const [width, height, material, out] of [[length, 1.8, ribs, 1.83], [14, 1.75, banner, 1.86]] as const) {
+          const face = add(group, new THREE.PlaneGeometry(width, height), material, 0, deck + 0.15, s * out);
+          face.rotation.set(s * 0.12, s < 0 ? Math.PI : 0, 0, 'YXZ');
+          face.castShadow = false;
+          if (material === banner) face.renderOrder = 1;
+        }
       }
     }
   }
@@ -749,11 +821,26 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       },
       false,
     );
-    // Cinq boîtiers étroits pendus sous la passerelle, un peu à gauche de l'axe, et leur coffret à droite.
+    // Cinq boîtiers de quatre lampes pendus sous la passerelle ; seules les deux du bas servent au départ. À droite, l'horloge.
     const rack = place(startBridge.u, 0);
     rack.position.y = startBridge.ground + deck - 0.75;
     add(rack, new THREE.BoxGeometry(0.1, 0.1, 5.6), ink, -1.4, 0, 0.2);
-    add(rack, new THREE.BoxGeometry(0.4, 0.45, 0.8), ink, -1.4, -0.27, 2.6);
+    add(rack, new THREE.BoxGeometry(0.3, 0.5, 1.6), ink, -1.4, -0.3, 2.1);
+    const clock = new THREE.MeshBasicMaterial({
+      map: texture(128, 40, (ctx, w, h) => {
+        ctx.fillStyle = '#101113';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#ffe9c9';
+        ctx.font = `700 34px ${tvFont()}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), w / 2, h / 2 + 2);
+      }, false),
+    });
+    const dial = add(rack, new THREE.PlaneGeometry(1.44, 0.44), clock, -1.56, -0.3, 2.1);
+    dial.rotation.y = -Math.PI / 2;
+    dial.castShadow = false;
+    const unlit = new THREE.MeshBasicMaterial({ color: LAMP_OFF, toneMapped: false });
     for (let i = 0; i < 5; i++) {
       const z = -0.9 + (i - 2) * 0.62;
       const lamp = new THREE.MeshBasicMaterial({ color: LAMP_OFF, toneMapped: false });
@@ -763,7 +850,8 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       lights.push({ lamp, halo });
       add(rack, new THREE.BoxGeometry(0.3, 1.5, 0.42), ink, -1.4, -0.8, z);
       for (const y of [-0.27, -0.62, -0.97, -1.32]) {
-        for (const [radius, material, x] of [[0.14, lamp, -1.56], [0.42, halo, -1.6]] as const) {
+        const discs = y < -0.8 ? ([[0.16, lamp, -1.56], [0.42, halo, -1.6]] as const) : ([[0.16, unlit, -1.56]] as const);
+        for (const [radius, material, x] of discs) {
           const disc = add(rack, new THREE.CircleGeometry(radius, 16), material, x, y, z);
           disc.rotation.y = -Math.PI / 2;
           disc.castShadow = disc.receiveShadow = false;
