@@ -21,6 +21,8 @@ export function getSceneData(projects: ProjectSummary[]): SceneData {
       decor: versioned('/3d/decor.json'),
       terrain: versioned('/3d/terrain.json'),
       engine: versioned('/3d/moteur.mp3'),
+      sky: versioned('/3d/ciel.webp'),
+      skyLite: versioned('/3d/ciel-lite.webp'),
       car: car(''),
       carLite: car('-lite'),
     },
