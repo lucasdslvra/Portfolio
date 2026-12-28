@@ -15,6 +15,21 @@ export function geometryFrom(data: {
   if (data.index) geometry.setIndex(data.index);
   if (data.normal) geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normal, 3));
   else geometry.computeVertexNormals();
+  return compact(geometry);
+}
+
+/** Range normales et teintes sur 8 bits : trois fois moins de mémoire, sans différence visible. */
+export function compact(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  for (const [name, most] of [['normal', 127], ['color', 255]] as const) {
+    const source = geometry.attributes[name];
+    if (!source || !(source.array instanceof Float32Array)) continue;
+    // Quatre octets par sommet : les cartes graphiques lisent mal les groupes de trois.
+    const values = most === 127 ? new Int8Array(source.count * 4) : new Uint8Array(source.count * 4);
+    for (let i = 0; i < source.count; i++) {
+      for (let k = 0; k < 3; k++) values[i * 4 + k] = Math.round(Math.min(source.array[i * 3 + k], 1) * most);
+    }
+    geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(values, 4), 3, 0, true));
+  }
   return geometry;
 }
 
@@ -52,56 +67,6 @@ export function mergeStatic(root: THREE.Object3D): void {
     mesh.removeFromParent();
     mesh.geometry.dispose();
   }
-}
-
-/**
- * Découpe un grand maillage en dalles de `size` mètres : la carte graphique ne reçoit que celles du champ.
- * Les triangles gardent leur place, leurs normales et leur matière.
- */
-export function splitInTiles(mesh: THREE.Mesh<THREE.BufferGeometry>, size: number): void {
-  const { geometry, parent } = mesh;
-  const { index } = geometry;
-  if (!index || !parent) return;
-  const { position } = geometry.attributes;
-  const tiles = new Map<number, number[]>();
-  for (let i = 0; i < index.count; i += 3) {
-    const corners = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
-    const tileOf = (axis: 'getX' | 'getZ') => Math.floor(corners.reduce((sum, v) => sum + position[axis](v), 0) / 3 / size);
-    const key = tileOf('getX') * 1000 + tileOf('getZ');
-    const tile = tiles.get(key);
-    if (tile) tile.push(...corners);
-    else tiles.set(key, corners);
-  }
-  if (tiles.size < 2) return;
-
-  tiles.forEach((corners) => {
-    /** Ancien numéro de sommet → nouveau, dans l'ordre de rencontre. */
-    const kept = new Map<number, number>();
-    const order = corners.map((vertex) => {
-      const known = kept.get(vertex);
-      if (known !== undefined) return known;
-      kept.set(vertex, kept.size);
-      return kept.size - 1;
-    });
-    const vertices = Array.from(kept.keys());
-    const tile = new THREE.BufferGeometry();
-    for (const [name, { array, itemSize }] of Object.entries(geometry.attributes as Record<string, THREE.BufferAttribute>)) {
-      const values = new Float32Array(vertices.length * itemSize);
-      vertices.forEach((vertex, i) => {
-        for (let k = 0; k < itemSize; k++) values[i * itemSize + k] = array[vertex * itemSize + k];
-      });
-      tile.setAttribute(name, new THREE.BufferAttribute(values, itemSize));
-    }
-    tile.setIndex(order);
-    const part = new THREE.Mesh(tile, mesh.material);
-    part.position.copy(mesh.position);
-    part.castShadow = mesh.castShadow;
-    part.receiveShadow = mesh.receiveShadow;
-    part.renderOrder = mesh.renderOrder;
-    parent.add(part);
-  });
-  mesh.removeFromParent();
-  geometry.dispose();
 }
 
 function mergeGeometries(meshes: THREE.Mesh[], inverse: THREE.Matrix4): THREE.BufferGeometry {
@@ -154,7 +119,7 @@ function mergeGeometries(meshes: THREE.Mesh[], inverse: THREE.Matrix4): THREE.Bu
   const out = new THREE.BufferGeometry();
   arrays.forEach((array, name) => out.setAttribute(name, new THREE.BufferAttribute(array, SIZES[name])));
   out.setIndex(new THREE.BufferAttribute(index, 1));
-  return out;
+  return compact(out);
 }
 
 /** Texture dessinée dans un canvas. */

@@ -12,7 +12,7 @@ import type { Decor, Quality } from './types';
 
 export type RaceView = 'chase' | 'heli';
 /** Morceaux de décor envoyés d'un coup à la carte graphique. */
-const WARM_BATCH = 8;
+const WARM_BATCH = 3;
 
 type RaceViewport = Viewport & { canvasHeight: number; narrow: boolean };
 
@@ -88,7 +88,8 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
         mesh.frustumCulled = false;
       }
       const { needsUpdate } = renderer.shadowMap;
-      renderer.shadowMap.needsUpdate = false;
+      // Le décor a son propre nuanceur d'ombre : il se prépare ici aussi.
+      renderer.shadowMap.needsUpdate = batch.some(({ mesh }) => mesh.customDepthMaterial);
       renderer.setRenderTarget(target);
       withToneMapping(() => renderer.render(scene, camera));
       renderer.setRenderTarget(null);
@@ -141,7 +142,7 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
      * `lit` : colonnes allumées sur le portique des feux.
      */
     render(frame: LapFrame, dt: number, view: RaceView, viewport: RaceViewport, driven: CarPose | null, lit: number) {
-      const { scene, sun, carAt, follow, setLights } = prepare();
+      const { scene, sun, carAt, follow, setLights, select } = prepare();
       unveil?.();
       warm = true;
       setLights(lit);
@@ -197,6 +198,7 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
       follow(focus.set(p[0] + cx * lead, p[1], p[2] + cz * lead), camera.position, heli ? 72 : 36);
       renderer.shadowMap.needsUpdate = true;
       camera.updateMatrixWorld();
+      select(camera);
       withToneMapping(() => effects.render(scene, camera, sun, dt, still.matches));
     },
   };

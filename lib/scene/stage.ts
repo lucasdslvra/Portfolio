@@ -542,6 +542,7 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
 
     aim(shot);
     placePins(section === 0 ? pinVeil * clamp(1 - travel * 4) * clamp(1 - peekLevel * 3) * (trip ? clamp((trip.progress - 0.8) / 0.2) : 1) : 0);
+    model.select(camera);
     renderer.render(scene, camera);
   };
 

@@ -3,17 +3,22 @@ import { TRACK_LENGTH_M } from '../circuit';
 import type { TelemetrySample } from '../telemetry';
 import { clamp, ease, mix, seeded, smoothstep, type Pt } from './math';
 import { crossings, drawFootprints, facesTrack, offTrack } from './edges';
-import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
+import { foliageMaterial, leafTexture, SPECIES, treeGeometry } from './foliage';
 import { matte, type Surface } from './matte';
 import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE } from './kit';
-import { canvasTexture, geometryFrom, gridIndex, mergeStatic } from './meshes';
-import { buildAtlas, createParts } from './parts';
+import { createRanges, layoutOf, tiles } from './blocks';
+import { createGrove } from './forest';
+import { canvasTexture, compact, geometryFrom, gridIndex, mergeStatic } from './meshes';
+import { trimSheet, createParts } from './parts';
 import { bakeOcclusion, occlusionMap, type OcclusionMap } from './realism';
 import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
+import { createVisibility, type Visibility } from './visibility';
 
 /** Demi-largeur de la piste, élargie elle aussi. */
 const HALF_WIDTH = 0.24;
+/** Côté des dalles du terrain, affichées ou écartées d'un bloc. */
+const TILE = 5;
 /** Échelle verticale des bâtiments (unités par mètre). */
 const BUILDING_SCALE = 1.7 / M;
 
@@ -147,7 +152,7 @@ export function buildModel(
   /** Tout ce qui est construit : une seule matière, teintée par sommet. */
   const built = flat('#ffffff', 0.7);
   built.vertexColors = true;
-  built.map = buildAtlas(anisotropy);
+  built.map = trimSheet(anisotropy);
   /** Décor immobile, fusionné par matière. */
   const fixed = new THREE.Group();
   scene.add(fixed);
@@ -156,6 +161,10 @@ export function buildModel(
     parent.add(g);
     return g;
   };
+
+  /** Ce qui ne dessine que sa partie visible, à chaque image. */
+  const sorted: { select: (visibility: Visibility) => void }[] = [];
+  const visibility = createVisibility();
 
   /* ——— Terrain ——— */
   const occlusion = occlusionMap(grid.x, grid.z, (grid.cols - 1) * grid.step, (grid.rows - 1) * grid.step);
@@ -183,9 +192,12 @@ export function buildModel(
       const [a, b, c] = [cells[i], cells[i + 1], cells[i + 2]];
       if (!(faded(a) && faded(b) && faded(c))) visible.push(a, b, c);
     }
-    geometry.setIndex(visible);
+    const blocks = tiles(position, visible, TILE);
+    geometry.setIndex(blocks.flatMap(({ index }) => index));
     geometry.computeVertexNormals();
-    addMesh(scene, geometry, terrainMaterial(occlusion)).castShadow = false;
+    const mesh = addMesh(scene, compact(geometry), terrainMaterial(occlusion));
+    mesh.castShadow = false;
+    sorted.push(createRanges(renderer, mesh, layoutOf(position, blocks)));
   }
 
   /** Ruban entre deux positions du tour, d'un écart à l'autre de l'axe ; cols > 1 : épouse le terrain. */
@@ -425,6 +437,12 @@ export function buildModel(
         drawFootprints(ctx, { ...decor, build: decor.build.filter(isShown), stands: [], trees });
       });
     },
+    sorted,
+    /** Choisit ce qui sera dessiné, une fois la caméra et le soleil en place. */
+    select(camera: THREE.PerspectiveCamera) {
+      visibility.update(camera, sun);
+      for (const part of sorted) part.select(visibility);
+    },
     /** Fait rentrer les tribunes dans le sol selon leur `down`. */
     applyStands() {
       for (const { mesh, down } of stands) {
@@ -551,22 +569,26 @@ export function addModelTrees(model: Model, track: Track, decor: Decor, sightLin
     }
   }
 
-  const material = foliageMaterial(anisotropy, (options) => matte(options, 0.75, 'studio'));
+  const material = foliageMaterial(leafTexture(anisotropy), (options) => matte(options, 0.75, 'studio'));
   const placed = new THREE.Object3D();
+  const matrices = new Float32Array(spots.length * 16);
+  const boxes = new Float32Array(spots.length * 6);
+  spots.forEach(({ x, z, size }, i) => {
+    const y = model.ground(x, z);
+    placed.position.set(x, y, z);
+    placed.rotation.y = x * 7 + z * 3;
+    placed.scale.setScalar(size);
+    placed.updateMatrix();
+    placed.matrix.toArray(matrices, i * 16);
+    boxes.set([x - size / 2, y - size * 0.05, z - size / 2, x + size / 2, y + size * 1.08, z + size / 2], i * 6);
+  });
   SPECIES.forEach((species, k) => {
     // Un pin et un arbre élancé pour trois arbres ronds.
-    const own = spots.filter((_, i) => [0, 1, 0, 2, 0][i % 5] === k);
+    const own = spots.flatMap((_, i) => ([0, 1, 0, 2, 0][i % 5] === k ? [i] : []));
     const look = { light: '#ffffff', dark: '#b9b7b1', trunk: '#a9a7a0' };
-    const trees = new THREE.InstancedMesh(treeGeometry(species, look, lite), material, own.length);
-    own.forEach(({ x, z, size }, i) => {
-      placed.position.set(x, model.ground(x, z), z);
-      placed.rotation.y = x * 7 + z * 3;
-      placed.scale.setScalar(size);
-      placed.updateMatrix();
-      trees.setMatrixAt(i, placed.matrix);
-    });
-    trees.castShadow = trees.receiveShadow = true;
-    model.scene.add(trees);
+    const grove = createGrove(treeGeometry(species, look, lite), material, { matrices, boxes, own });
+    model.scene.add(grove.mesh);
+    model.sorted.push(grove);
   });
   model.shadeGround(spots.flatMap(({ x, z, size }) => [x * M, z * M, size * M]));
 }

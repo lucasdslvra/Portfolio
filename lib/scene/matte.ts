@@ -23,7 +23,7 @@ export type Surface = {
   patches?: number;
   /** Hauteur apparente du relief. */
   relief?: number;
-  /** Variation de la rugosité, et part de brillance gagnée là où la couleur des sommets fonce (gomme). */
+  /** Variation de la rugosité, et part de brillance gagnée là où les sommets sont polis (gomme) ; voir batch.ts. */
   wear?: number;
   polish?: number;
   /** Pénombre au pied de ce qui se dresse. */
@@ -45,6 +45,9 @@ const PARS = `
   uniform vec3 uSun, uHaze, uGlow;
   #ifdef USE_SPOT
     varying vec3 vSpot;
+  #endif
+  #ifdef PACKED_COLOR
+    varying float vGloss;
   #endif
 `;
 
@@ -72,8 +75,8 @@ const SURFACE = `
     grain.ba -= .5;
     diffuseColor.rgb *= max(0., 1. + grain.b * uGrain.y + grain.a * uGrain.z);
     rough += (grain.b + grain.a) * uFinish.x;
-    #ifdef USE_COLOR
-      rough -= clamp(1. - vColor.r, 0., .4) * uFinish.y;
+    #ifdef PACKED_COLOR
+      rough -= vGloss * uFinish.y;
     #endif
     rough = clamp(rough, .15, 1.);
   #endif

@@ -1,10 +1,14 @@
 import * as THREE from 'three';
-import { canvasTexture } from './meshes';
+import { seeded } from './math';
+import { canvasTexture, compact, tvFont } from './meshes';
 
 export type Vec3 = [number, number, number];
 type Quad = [Vec3, Vec3, Vec3, Vec3];
-/** Bande de la planche de matières : tout le décor construit partage une seule texture, donc un seul appel de dessin. */
-export type Strip = 'plain' | 'darkSeats' | 'lightSeats' | 'shutter' | 'cladding';
+/**
+ * Bande de la planche de matières (trim sheet) : bâtiments, barrières, vibreurs et panneaux partagent une seule texture.
+ * Chaque bande se répète en largeur, dans le sens de l'ouvrage.
+ */
+export type Strip = 'plain' | 'darkSeats' | 'lightSeats' | 'shutter' | 'cladding' | 'tyres' | 'rail' | 'wall' | 'kerb' | 'teeth' | 'checks' | 'boards';
 type Finish = {
   strip?: Strip;
   /** Début et fin en largeur, en nombre de motifs. */
@@ -15,7 +19,7 @@ type Finish = {
   sunny?: boolean;
 };
 
-const ATLAS = 512;
+const SHEET = { width: 512, height: 1024 };
 /** Début et hauteur utile de chaque bande (px) ; le vide entre deux bandes évite qu'elles se mélangent de loin. */
 const STRIPS: Record<Strip, [top: number, height: number]> = {
   plain: [8, 48],
@@ -23,14 +27,28 @@ const STRIPS: Record<Strip, [top: number, height: number]> = {
   lightSeats: [192, 64],
   shutter: [288, 64],
   cladding: [384, 96],
+  tyres: [504, 112],
+  rail: [632, 96],
+  wall: [744, 56],
+  kerb: [816, 8],
+  teeth: [840, 24],
+  checks: [880, 32],
+  boards: [924, 96],
 };
+/** Longueur d'ouvrage (m) peinte dans la largeur de la planche. */
+export const STRIP_LENGTH = { tyres: 20, rail: 32, wall: 10, kerb: 12, teeth: 12 };
+/** Panneaux de freinage, côte à côte dans leur bande. */
+export const BOARDS = [150, 100, 50];
 /** Sièges peints dans la largeur de la planche, soit 9 m de tribune. */
 export const SEATS_PER_TILE = 18;
 /** Sièges blancs parmi les noirs : le damier de Magny-Cours, décalé d'un rang à l'autre. */
 const WHITE_SEATS = [0, 1, 2, 6, 7, 8, 9, 13, 14];
 
-export function buildAtlas(anisotropy: number): THREE.CanvasTexture {
-  return canvasTexture(ATLAS, ATLAS, anisotropy, (ctx, w, h) => {
+let sheet: THREE.CanvasTexture | null = null;
+
+/** Planche de matières, la même pour la maquette et le circuit. */
+export function trimSheet(anisotropy: number): THREE.CanvasTexture {
+  sheet ??= canvasTexture(SHEET.width, SHEET.height, anisotropy, (ctx, w, h) => {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, w, h);
     const seat = w / SEATS_PER_TILE;
@@ -71,11 +89,112 @@ export function buildAtlas(anisotropy: number): THREE.CanvasTexture {
       ctx.fillStyle = ramp;
       ctx.fillRect(x, cladding - 16, 16, claddingHeight + 32);
     }
+    drawTrackStrips(ctx, w);
+  });
+  return sheet;
+}
+
+/** Bandes du bord de piste. */
+function drawTrackStrips(ctx: CanvasRenderingContext2D, w: number): void {
+  const random = seeded(17);
+  /** Peint une bande dans un motif de `width` × `height` répété en largeur, puis prolonge ses bords dans le vide qui l'entoure. */
+  const paint = (strip: Strip, width: number, height: number, draw: () => void) => {
+    const [top, tall] = STRIPS[strip];
+    for (let x = 0; x < w; x += width) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, top, width, tall);
+      ctx.clip();
+      ctx.translate(x, top);
+      ctx.scale(1, tall / height);
+      draw();
+      ctx.restore();
+    }
+    ctx.drawImage(ctx.canvas, 0, top, w, 1, 0, top - 8, w, 8);
+    ctx.drawImage(ctx.canvas, 0, top + tall - 1, w, 1, 0, top + tall, w, 8);
+  };
+  const fill = (color: string, x: number, y: number, width: number, height: number) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, width, height);
+  };
+
+  // Mur de pneus, de haut en bas : bande colorée côté piste, dessus des piles, pneus nus à l'arrière.
+  paint('tyres', 512, 128, () => {
+    for (let i = 0; i < 8; i++) {
+      fill(i % 2 ? '#37825a' : '#3389c4', i * 64, 0, 64, 56);
+      fill('rgba(0,0,0,.4)', i * 64, 0, 2, 56);
+      for (const y of [10, 28, 46]) fill('rgba(0,0,0,.35)', i * 64 + 6, y, 3, 3);
+    }
+    const dirt = ctx.createLinearGradient(0, 0, 0, 56);
+    dirt.addColorStop(0, 'rgba(255,255,255,.1)');
+    dirt.addColorStop(0.55, 'rgba(70,60,45,0)');
+    dirt.addColorStop(1, 'rgba(70,60,45,.5)');
+    ctx.fillStyle = dirt;
+    ctx.fillRect(0, 0, 512, 56);
+    fill('#17181a', 0, 56, 512, 72);
+    ctx.strokeStyle = '#37393c';
+    ctx.lineWidth = 6;
+    for (let x = 0; x < 512; x += 32) {
+      ctx.beginPath();
+      ctx.arc(x + 16, 74, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let y = 94; y < 128; y += 9) fill('#303235', x + 1, y, 30, 6);
+    }
+  });
+  // Deux glissières à double onde, l'une sur l'autre.
+  paint('rail', 64, 128, () => {
+    for (const top of [0, 64]) {
+      const wave = ctx.createLinearGradient(0, top, 0, top + 64);
+      const tones = ['#8d9192', '#e2e4e3', '#8a8e90', '#5c6063', '#8a8e90', '#dcdedd', '#7d8183', '#3e4144'];
+      tones.forEach((tone, i) => wave.addColorStop(i / (tones.length - 1), tone));
+      ctx.fillStyle = wave;
+      ctx.fillRect(0, top, 64, 64);
+      fill('rgba(25,27,29,.45)', 0, top, 1, 64);
+      fill('rgba(25,27,29,.45)', 4, top + 29, 4, 4);
+    }
+  });
+  // Muret de béton : coulures, pied sali, joint tous les 5 m.
+  paint('wall', 256, 64, () => {
+    fill('#d5d1c6', 0, 0, 256, 64);
+    for (let i = 0; i < 90; i++) {
+      fill(`rgba(${110 + random() * 60},${104 + random() * 60},92,.05)`, random() * 256, random() * 19, 1 + random() * 5, 64);
+    }
+    fill('rgba(60,54,44,.22)', 0, 54, 256, 10);
+    fill('rgba(35,32,28,.6)', 0, 0, 2, 64);
+  });
+  paint('kerb', 128, 8, () => {
+    fill('#eeedea', 0, 0, 64, 8);
+    fill('#c4161c', 64, 0, 64, 8);
+  });
+  // Dents peintes au bord d'un vibreur : trois blanches, puis un vide.
+  paint('teeth', 256, 24, () => {
+    fill('#25905f', 0, 0, 256, 24);
+    ctx.fillStyle = '#eeedea';
+    for (const at of [0.92, 0.74, 0.56]) {
+      ctx.beginPath();
+      ctx.moveTo(at * 256, 24);
+      ctx.lineTo(at * 256, 0);
+      ctx.lineTo((at - 0.13) * 256, 0);
+      ctx.fill();
+    }
+  });
+  paint('checks', 32, 32, () => {
+    for (let i = 0; i < 8; i++) fill((i + Math.floor(i / 2)) % 2 ? '#141414' : '#f4f3f0', (i % 2) * 16, Math.floor(i / 2) * 8, 16, 8);
+  });
+  paint('boards', 512, 96, () => {
+    BOARDS.forEach((meters, i) => {
+      fill('#f7f6f2', i * 128, 0, 128, 96);
+      ctx.fillStyle = '#141414';
+      ctx.font = `700 72px ${tvFont()}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(meters), i * 128 + 64, 53);
+    });
   });
 }
 
 /** Hauteur dans la planche, de 0 (bas de la bande) à 1 (haut). */
-const stripV = (strip: Strip, v: number) => 1 - (STRIPS[strip][0] + STRIPS[strip][1] * (1 - v)) / ATLAS;
+export const stripV = (strip: Strip, v: number) => 1 - (STRIPS[strip][0] + STRIPS[strip][1] * (1 - v)) / SHEET.height;
 
 const colors = new Map<string, [number, number, number]>();
 const linear = (value: string) => {
@@ -98,6 +217,8 @@ export function createParts() {
   const uv: number[] = [];
   const color: number[] = [];
   const index: number[] = [];
+  /** Épaisseur de chaque triangle (m) : de loin, les plus fins ne sont pas dessinés. */
+  const sizes: number[] = [];
   let origin: Vec3 = [0, 0, 0];
   let [cos, sin] = [1, 0];
 
@@ -121,11 +242,17 @@ export function createParts() {
     const rgb = linear(tint);
     const plain = strip === 'plain';
     const [low, high] = plain ? [stripV('plain', 0.5), stripV('plain', 0.5)] : [stripV(strip, 0), stripV(strip, 1)];
-    push(a, unit, u[0], low, rgb, foot);
-    push(b, unit, u[1], low, rgb, foot);
-    push(c, unit, u[1], high, rgb, 1);
-    push(d, unit, u[0], high, rgb, 1);
+    // Le motif se répète : on part de la première planche, pour des coordonnées courtes et précises.
+    const turns = Math.floor(Math.min(...u));
+    const [left, right] = [u[0] - turns, u[1] - turns];
+    push(a, unit, left, low, rgb, foot);
+    push(b, unit, right, low, rgb, foot);
+    push(c, unit, right, high, rgb, 1);
+    push(d, unit, left, high, rgb, 1);
     index.push(k, k + 1, k + 2, k, k + 2, k + 3);
+    const edge = (p: Vec3, q: Vec3) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+    const size = Math.min(Math.max(edge(a, b), edge(d, c)), Math.max(edge(a, d), edge(b, c)));
+    sizes.push(size, size);
   };
 
   /** Pavé entre deux coins ; `open` : sans dessous. */
@@ -167,11 +294,24 @@ export function createParts() {
     for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(points, [])) {
       const cross = (points[b].x - points[a].x) * (points[c].y - points[a].y) - (points[b].y - points[a].y) * (points[c].x - points[a].x);
       index.push(...(cross < 0 ? [k + a, k + b, k + c] : [k + a, k + c, k + b]));
+      sizes.push(Infinity);
     }
+  };
+
+  /** Ajoute un maillage tout fait, déjà en place dans le décor. */
+  const append = (piece: { position: number[]; normal: ArrayLike<number>; uv: number[]; index: number[] }) => {
+    const base = position.length / 3;
+    for (const value of piece.position) position.push(value);
+    for (let i = 0; i < piece.normal.length; i++) normal.push(piece.normal[i]);
+    for (const value of piece.uv) uv.push(value);
+    for (let i = 0; i < piece.position.length; i++) color.push(1);
+    for (const v of piece.index) index.push(base + v);
+    for (let i = 0; i < piece.index.length; i += 3) sizes.push(Infinity);
   };
 
   return {
     quad,
+    append,
     box,
     beam,
     slab,
@@ -180,6 +320,8 @@ export function createParts() {
       cos = Math.cos(angle);
       sin = Math.sin(angle);
     },
+    /** Listes brutes, pour un lot (voir batch.ts). */
+    raw: { position, normal, uv, color, index, sizes },
     geometry() {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
@@ -187,7 +329,7 @@ export function createParts() {
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
       geometry.setIndex(index);
-      return geometry;
+      return compact(geometry);
     },
   };
 }
