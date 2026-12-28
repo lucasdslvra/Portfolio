@@ -112,7 +112,7 @@ export function buildModel(
   /** Altitude (m) → hauteur dans la maquette, à la même échelle que les distances : 29 m de dénivelé, 6 % de pente au plus. */
   const lift = (height: number) => (height - 7.2) / M;
   const heightAt = (u: number) => lift(track.trackHeight(u));
-  const ground = (x: number, z: number) => lift(track.groundHeight(x, z));
+  const ground = (x: number, z: number) => lift(track.mapHeight(x, z));
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#fff');
@@ -149,7 +149,7 @@ export function buildModel(
     const info = new Float32Array(n * 2);
     for (let j = 0, k = 0; j < grid.rows; j++) {
       for (let i = 0; i < grid.cols; i++, k++) {
-        const height = grid.heights[k] / 100;
+        const height = grid.heights[k];
         const distance = grid.distances[k] / 20;
         const sink = 0.035 * (1 - smoothstep(1.7, 2.6, distance));
         position.set([grid.x + i * grid.step, lift(height) - sink, grid.z + j * grid.step], k * 3);
@@ -318,7 +318,7 @@ export function buildModel(
       const fz = s.z + (d * s.d) / 2;
       const parts = createParts();
       // Sièges clairs partout : à cette taille, le damier des vraies tribunes ne serait que du bruit.
-      buildStand(parts, { length: s.l, depth: s.d, foundation: 6, row: lite ? 1.5 : 1.15, dark: false }, MODEL_PALETTE);
+      buildStand(parts, { length: s.l, depth: s.d, foundation: 7, behind: 0, row: lite ? 1.5 : 1.15, dark: false }, MODEL_PALETTE);
       const { max } = groundRange([fx - (d * s.l) / 2, fz + (c * s.l) / 2, fx, fz, fx + (d * s.l) / 2, fz - (c * s.l) / 2]);
       const mesh = addMesh(scene, parts.geometry(), built, [fx / M, max, fz / M]);
       mesh.scale.set(1 / M, BUILDING_SCALE, 1 / M);
@@ -341,15 +341,25 @@ export function buildModel(
     for (const bridge of decor.bridges) {
       const [ax, az, bx, bz] = bridge;
       // La piste de la maquette est élargie : le tablier est plus haut que le vrai pour laisser passer la voiture.
-      shell.solid.place([(ax + bx) / 2, groundRange(bridge).max / BUILDING_SCALE, (az + bz) / 2], -Math.atan2(bz - az, bx - ax));
-      buildBridge(shell.solid, Math.hypot(bx - ax, bz - az), 8.2, 8, MODEL_PALETTE);
-      const start = crossings(track, bridge).find(({ u }) => Math.min(u, N - u) * step < 60);
+      const over = crossings(track, bridge);
+      const road = Math.max(...over.map(({ u }) => heightAt(u)));
+      const angle = -Math.atan2(bz - az, bx - ax);
+      const length = Math.hypot(bx - ax, bz - az);
+      const under = (end: number, out: number, along: number) => {
+        const x = end * (length / 2 + out);
+        const [gx, gz] = [(ax + bx) / 2 + x * Math.cos(angle) + along * Math.sin(angle), (az + bz) / 2 - x * Math.sin(angle) + along * Math.cos(angle)];
+        return (ground(gx / M, gz / M) - road) / BUILDING_SCALE;
+      };
+      const wide = Math.min(under(-1, 0, 0), under(1, 0, 0)) > 1.5;
+      shell.solid.place([(ax + bx) / 2, road / BUILDING_SCALE, (az + bz) / 2], angle);
+      buildBridge(shell.solid, { length, deck: 8.2, half: wide ? 4 : 1.7, ground: under, piers: [] }, MODEL_PALETTE);
+      const start = over.find(({ u }) => Math.min(u, N - u) * step < 60);
       if (!start) continue;
       const [cx, cz] = at(path, start.u);
       // Les feux du départ : cinq boîtiers étroits pendus sous la passerelle de la ligne droite des stands.
       const t = dir(path, 0, 12);
       const rack = group(fixed);
-      rack.position.set(cx, groundRange(bridge).max + (8.2 - 0.75) * BUILDING_SCALE, cz);
+      rack.position.set(cx, road + (8.2 - 0.75) * BUILDING_SCALE, cz);
       rack.rotation.y = -Math.atan2(t[1], t[0]);
       for (let i = 0; i < 5; i++) {
         const z = (i - 2) * 0.05 - 0.05;

@@ -9,8 +9,12 @@ export const N = 2400;
 /** Mètres par unité de la maquette (1 unité = 20 unités du SVG). */
 export const M = 31.61;
 
-/** Grille du terrain : un point tous les quarts d'unité. */
+/** Grille du terrain : un point tous les quarts d'unité (7,9 m), et une grille deux fois plus fine près de la piste. */
 const GRID = { x: -27.5, z: -22.5, step: 0.25, cols: 221, rows: 181 };
+const FINE_GRID = { x: GRID.x, z: GRID.z, step: GRID.step / 2, cols: GRID.cols * 2 - 1, rows: GRID.rows * 2 - 1 };
+/** Pas des altitudes enregistrées (m), et distance à la piste (m) en deçà de laquelle le terrain est fin. */
+const HEIGHT_STEP = 0.04;
+const FINE_WITHIN = 80;
 
 export type Bend = { start: number; end: number; side: number; peak: number; apex: number };
 /** Vibreur : début, fin et côté. */
@@ -194,24 +198,63 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     return (b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))) / 100;
   };
 
-  // Terrain précalculé : altitudes (cm), puis distances à la piste (1/20 d'unité).
-  const cells = GRID.cols * GRID.rows;
-  const gridHeights = new Int16Array(terrain, 0, cells);
-  const gridDistances = new Uint8Array(terrain, cells * 2, cells);
-  const sample = (x: number, z: number, grid: ArrayLike<number>) => {
-    const gx = clamp((x - GRID.x) / GRID.step, 0, GRID.cols - 1.001);
-    const gz = clamp((z - GRID.z) / GRID.step, 0, GRID.rows - 1.001);
-    const i = Math.floor(gx);
-    const j = Math.floor(gz);
-    const k = j * GRID.cols + i;
-    return mix(
-      mix(grid[k], grid[k + 1], gx - i),
-      mix(grid[k + GRID.cols], grid[k + GRID.cols + 1], gx - i),
-      gz - j,
-    );
+  // Terrain relevé par l'IGN (RGE ALTI) : une altitude, les écarts à la prédiction par les trois voisins déjà lus,
+  // puis les distances à la piste (1/20 d'unité) sur la grille large.
+  const fine = new Float32Array(FINE_GRID.cols * FINE_GRID.rows);
+  const gridDistances = new Uint8Array(terrain, 2 + fine.length, GRID.cols * GRID.rows);
+  {
+    const { cols } = FINE_GRID;
+    const gaps = new Int8Array(terrain, 2, fine.length);
+    const levels = new Int16Array(fine.length);
+    levels[0] = new DataView(terrain).getInt16(0, true);
+    for (let k = 1; k < levels.length; k++) {
+      const [left, top] = [k % cols > 0, k >= cols];
+      const guess = left && top ? levels[k - 1] + levels[k - cols] - levels[k - cols - 1] : levels[left ? k - 1 : k - cols];
+      levels[k] = guess + gaps[k];
+    }
+    levels.forEach((level, k) => (fine[k] = level * HEIGHT_STEP));
+  }
+  const gridHeights = Float32Array.from({ length: GRID.cols * GRID.rows }, (_, k) => {
+    return fine[Math.floor(k / GRID.cols) * 2 * FINE_GRID.cols + (k % GRID.cols) * 2];
+  });
+  /** Maille de la grille large, assez près de la piste pour être dessinée finement ? */
+  const isFine = (i: number, j: number) =>
+    i >= 0 && j >= 0 && i < GRID.cols - 1 && j < GRID.rows - 1 && (gridDistances[j * GRID.cols + i] / 20) * M < FINE_WITHIN;
+  // Au bord de la zone fine, les points intermédiaires s'alignent sur la maille large voisine : pas de fente.
+  for (let j = 0; j < GRID.rows; j++) {
+    for (let i = 0; i < GRID.cols; i++) {
+      const k = (j * FINE_GRID.cols + i) * 2;
+      if (isFine(i, j) !== isFine(i, j - 1) && i < GRID.cols - 1) fine[k + 1] = (fine[k] + fine[k + 2]) / 2;
+      const below = FINE_GRID.cols;
+      if (isFine(i, j) !== isFine(i - 1, j) && j < GRID.rows - 1) fine[k + below] = (fine[k] + fine[k + 2 * below]) / 2;
+    }
+  }
+  /** Position dans une grille : maille, et avancée dans la maille. */
+  const locate = ({ x: x0, z: z0, step: size, cols, rows }: typeof GRID, x: number, z: number) => {
+    const gx = clamp((x - x0) / size, 0, cols - 1.001);
+    const gz = clamp((z - z0) / size, 0, rows - 1.001);
+    const [i, j] = [Math.floor(gx), Math.floor(gz)];
+    return { i, j, fx: gx - i, fz: gz - j, k: j * cols + i };
   };
-  const groundHeight = (x: number, z: number) => sample(x, z, gridHeights) / 100;
-  const groundDistance = (x: number, z: number) => sample(x, z, gridDistances) / 20;
+  /** Altitude exacte de la facette dessinée sous un point : ce qu'on y pose touche le sol. */
+  const facet = (grid: typeof GRID, heights: ArrayLike<number>, x: number, z: number) => {
+    const { k, fx, fz } = locate(grid, x, z);
+    const [b, c] = [heights[k + 1], heights[k + grid.cols]];
+    if (fx + fz < 1) return heights[k] + fx * (b - heights[k]) + fz * (c - heights[k]);
+    const d = heights[k + grid.cols + 1];
+    return d + (1 - fx) * (c - d) + (1 - fz) * (b - d);
+  };
+  const groundHeight = (x: number, z: number) => {
+    const { i, j } = locate(GRID, x, z);
+    return isFine(i, j) ? facet(FINE_GRID, fine, x, z) : facet(GRID, gridHeights, x, z);
+  };
+  /** Même chose sur la grille large, celle de la maquette. */
+  const mapHeight = (x: number, z: number) => facet(GRID, gridHeights, x, z);
+  const groundDistance = (x: number, z: number) => {
+    const { k, fx, fz } = locate(GRID, x, z);
+    const [a, b, c, d] = [k, k + 1, k + GRID.cols, k + GRID.cols + 1].map((n) => gridDistances[n]);
+    return mix(mix(a, b, fx), mix(c, d, fx), fz) / 20;
+  };
 
   const bends = findBends(bend.map((b) => b / M), step);
   return {
@@ -234,8 +277,12 @@ export function buildTrack(heights: number[], terrain: ArrayBuffer) {
     bendAt: (u: number) => bend[index(Math.round(u))],
     trackHeight,
     groundHeight,
+    mapHeight,
     groundDistance,
+    /** Altitudes (m) et distances à la piste (1/20 d'unité). */
     grid: { ...GRID, heights: gridHeights, distances: gridDistances },
+    fineGrid: { ...FINE_GRID, heights: fine },
+    isFine,
     bends,
     kerbs: findKerbs(step),
   };

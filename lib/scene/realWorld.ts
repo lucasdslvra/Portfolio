@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { crossings, facesTrack, HALF_WIDTH, KERB_WIDTH, trackEdges } from './edges';
+import { crossings, facesTrack, HALF_WIDTH, KERB_WIDTH, piersOf, trackEdges } from './edges';
 import { clamp, mix, seeded, smoothstep, type Pt } from './math';
 import { BRAKING_SLABS, INFIELD, SAUSAGES, TEETH, type RunoffKind } from './kerbs';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
@@ -11,6 +11,7 @@ import {
   buildPits,
   buildStand,
   hasDarkSeats,
+  standClearance,
   REAL_PALETTE,
   truss,
 } from './kit';
@@ -114,7 +115,7 @@ function sideways(points: Pt[], i: number): Pt {
  * tribunes, bâtiments, rails et passerelles viennent de relevés cartographiques (decor.json).
  */
 export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, { lite, anisotropy }: Quality) {
-  const { step, path, dir, at, trackHeight, groundHeight, index, uOf, lineAt, linePoint, bends, kerbs, grid } = track;
+  const { step, path, dir, at, trackHeight, groundHeight, index, uOf, lineAt, linePoint, bends, kerbs, grid, fineGrid } = track;
   const { freeWidth, runoffs, heightAt } = trackEdges(track, decor);
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog('#e4e8e6', 350, 2300);
@@ -182,29 +183,49 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
   };
   let ground: THREE.Mesh;
   {
-    const n = grid.cols * grid.rows;
-    const position = new Float32Array(n * 3);
-    const uv = new Float32Array(n * 2);
-    const color = new Float32Array(n * 3);
-    for (let j = 0, k = 0; j < grid.rows; j++) {
-      for (let i = 0; i < grid.cols; i++, k++) {
-        const x = grid.x + i * grid.step;
-        const z = grid.z + j * grid.step;
-        const patch = grassTint(x * M, z * M);
-        const tone = 0.95 + 0.1 * random();
-        // Le terrain passe un peu sous la piste, qui a sa propre surface.
-        const sink = 0.3 * (1 - smoothstep(12, 22, (grid.distances[k] / 20) * M));
-        position.set([x * M, grid.heights[k] / 100 - sink, z * M], k * 3);
-        uv.set([(x * M) / GRASS_TILE, (z * M) / GRASS_TILE], k * 2);
-        color.set(patch.map((c) => c * tone), k * 3);
+    const position: number[] = [];
+    const normal: number[] = [];
+    const uv: number[] = [];
+    const color: number[] = [];
+    const indices: number[] = [];
+    const { heights, cols, rows } = fineGrid;
+    const known = new Map<number, number>();
+    /** Sommet (i, j) de la grille fine, créé à la première demande ; `reach` : voisins qui donnent la pente. */
+    const vertex = (i: number, j: number, reach: number) => {
+      const k = j * cols + i;
+      const found = known.get(k);
+      if (found !== undefined) return found;
+      const x = (fineGrid.x + i * fineGrid.step) * M;
+      const z = (fineGrid.z + j * fineGrid.step) * M;
+      // Le terrain passe un peu sous la piste et ses bas-côtés, qui ont leur propre surface.
+      const sink = 0.4 * (1 - smoothstep(14, 21, track.groundDistance(x / M, z / M) * M));
+      const [left, right, up, down] = [Math.max(i - reach, 0), Math.min(i + reach, cols - 1), Math.max(j - reach, 0), Math.min(j + reach, rows - 1)];
+      const span = fineGrid.step * M;
+      const slope = new THREE.Vector3(
+        (heights[j * cols + left] - heights[j * cols + right]) / ((right - left) * span),
+        1,
+        (heights[up * cols + i] - heights[down * cols + i]) / ((down - up) * span),
+      ).normalize();
+      const tone = 0.95 + 0.1 * random();
+      position.push(x, heights[k] - sink, z);
+      normal.push(slope.x, slope.y, slope.z);
+      uv.push(x / GRASS_TILE, z / GRASS_TILE);
+      color.push(...grassTint(x, z).map((c) => c * tone));
+      known.set(k, known.size);
+      return known.size - 1;
+    };
+    for (let j = 0; j < grid.rows - 1; j++) {
+      for (let i = 0; i < grid.cols - 1; i++) {
+        const stride = track.isFine(i, j) ? 1 : 2;
+        for (let v = 2 * j; v < 2 * j + 2; v += stride) {
+          for (let h = 2 * i; h < 2 * i + 2; h += stride) {
+            const [a, b, c, d] = [[h, v], [h, v + stride], [h + stride, v], [h + stride, v + stride]].map(([x, z]) => vertex(x, z, stride));
+            indices.push(a, b, c, c, b, d);
+          }
+        }
       }
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
-    geometry.setIndex(new THREE.BufferAttribute(gridIndex(grid.cols, grid.rows), 1));
-    geometry.computeVertexNormals();
+    const geometry = geometryFrom({ position, normal, uv, color, index: indices });
     ground = add(scene, geometry, grass);
     ground.castShadow = false;
 
@@ -315,7 +336,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
         const offset = folded && j && j < cols ? clamp(fold, Math.min(near, far), Math.max(near, far)) : mix(near, far, e);
         const p = pointAt(u, offset);
         // Au-delà du bas-côté, on est sur le maillage du terrain, plus grossier : il faut un peu plus de marge.
-        const margin = folded && material !== grass ? 0.22 * smoothstep(14, 22, Math.abs(offset)) : 0;
+        const margin = folded && material !== grass ? 0.12 * smoothstep(14, 22, Math.abs(offset)) : 0;
         position.push(p[0], p[1] + lift + margin + rise * e, p[2]);
         if (world) uv.push(p[0] / world, p[2] / world);
         else uv.push(offset / tile[0], (u * step) / tile[1]);
@@ -445,15 +466,11 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
 
   /** Point du tour le plus proche : position, distance (m) et côté. */
   const nearest = (x: number, z: number) => {
-    let best = Infinity;
+    const away = (i: number) => (path[index(i)][0] * M - x) ** 2 + (path[index(i)][1] * M - z) ** 2;
     let u = 0;
-    for (let i = 0; i < N; i += 6) {
-      const d = (path[i][0] * M - x) ** 2 + (path[i][1] * M - z) ** 2;
-      if (d < best) {
-        best = d;
-        u = i;
-      }
-    }
+    for (let i = 6; i < N; i += 6) if (away(i) < away(u)) u = i;
+    for (let i = u - 5, end = u + 5; i <= end; i++) if (away(i) < away(u)) u = index(i);
+    const best = away(u);
     const side = Math.sign(-tangents[u][1] * (x - path[u][0] * M) + tangents[u][0] * (z - path[u][1] * M));
     return { u, distance: Math.sqrt(best), side };
   };
@@ -473,8 +490,8 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
         sum += weight * trackHeight(i);
         total += weight;
       }
-      const terrain = groundHeight(x / M, z / M) + 0.07 + 0.2 * smoothstep(14, 22, closest);
-      return total ? mix(sum / total, terrain, smoothstep(8, 19, closest)) : terrain;
+      const terrain = groundHeight(x / M, z / M) + 0.1 * smoothstep(14, 22, closest);
+      return total ? mix(sum / total, terrain, smoothstep(7.5, 13, closest)) : terrain;
     };
     const patch = (outline: readonly (readonly [number, number])[], lift: number, material: THREE.MeshStandardMaterial, inside = 0, outside = 1) => {
       const n = outline.length;
@@ -510,6 +527,14 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       patch([between(a, d, k), between(b, c, k), between(b, c, l), between(a, d, l)], 0.04, painted(standard({ color, roughness: 0.85 }), 5));
     });
   }
+
+  /** Hauteur de la surface dessinée sous un point : terrain, ou bas-côté près de la piste. */
+  const floorAt = (x: number, z: number) => {
+    if (track.groundDistance(x / M, z / M) * M > 22) return groundHeight(x / M, z / M);
+    const { u, distance } = nearest(x, z);
+    const [tx, tz] = tangents[u];
+    return heightAt(u + ((x - path[u][0] * M) * tx + (z - path[u][1] * M) * tz) / step, distance, x, z);
+  };
 
   /* ——— Rails relevés sur la carte : pneus à l'extérieur des virages, muret grillagé devant le public, glissières ailleurs ——— */
   {
@@ -615,7 +640,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       let run = 0;
       points.forEach(([x, z], i) => {
         const [nx, nz] = sideways(points, i);
-        const y = groundHeight(x / M, z / M);
+        const y = floorAt(x, z);
         if (i) run += Math.hypot(x - points[i - 1][0], z - points[i - 1][1]);
         for (const [s, h, v] of section) {
           position.push(x + (nx * thickness * s) / 2, y + h, z + (nz * thickness * s) / 2);
@@ -636,7 +661,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const indices: number[] = [];
       points.forEach(([x, z], i) => {
         const [nx, nz] = sideways(points, i);
-        const y = groundHeight(x / M, z / M);
+        const y = floorAt(x, z);
         shell.solid.place([x, y, z]);
         const lean: [number, number, number] = [nx * toTrack * 0.55, 4.1, nz * toTrack * 0.55];
         shell.solid.beam([0, 0, 0], [0, 3.3, 0], 0.13, REAL_PALETTE.steel);
@@ -677,9 +702,12 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const before = (N - u) * step;
       return side < 0 && distance < 16 && before > 100 && before < 215;
     };
+    /** Murs blancs de part et d'autre du dernier pont. */
+    const [ax, az, bx, bz] = decor.bridges[0];
+    const underBridge = ([x, z]: Pt) => Math.hypot(x - (ax + bx) / 2, z - (az + bz) / 2) < 52 && nearest(x, z).distance < 18;
     for (const l of decor.rails) {
       const points = resample(l, 5);
-      const kinds = points.map((p) => (facesBend(p) || paddedPits(p) ? 'tyres' : facesPublic(p) ? 'public' : 'rail'));
+      const kinds = points.map((p) => (facesBend(p) || paddedPits(p) ? 'tyres' : facesPublic(p) ? 'public' : underBridge(p) ? 'wall' : 'rail'));
       for (let i = 0; i < points.length; ) {
         let j = i;
         while (j + 1 < points.length && kinds[j + 1] === kinds[i]) j++;
@@ -691,13 +719,14 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
           const { u } = nearest(...part[m]);
           const toTrack = Math.sign((path[u][0] * M - part[m][0]) * nx + (path[u][1] * M - part[m][1]) * nz) || 1;
           if (kinds[i] === 'tyres') barrier(part, tyreWall(toTrack), 1.15, tyres, 20);
+          else if (kinds[i] === 'wall') barrier(part, WALL, 0.3, wall, 5);
           else if (kinds[i] === 'public') {
             barrier(part, WALL, 0.3, wall, 5);
             fence(part, toTrack);
           } else {
             barrier(part, RAIL, 0.16, rail, 4);
             for (const [x, z] of part) {
-              shell.solid.place([x, groundHeight(x / M, z / M), z]);
+              shell.solid.place([x, floorAt(x, z), z]);
               shell.solid.beam([0, -0.5, 0], [0, 0.92, 0], 0.13, '#70757a');
             }
           }
@@ -709,27 +738,22 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
 
   /* ——— Tribunes, stands, bâtiments, passerelles, voies ——— */
   const ink = standard({ color: '#17181a', roughness: 0.7 });
-  /** Points bas et haut du terrain sous une emprise. */
+  /** Points bas et haut du sol le long d'un contour. */
   const groundRange = (footprint: number[]) => {
-    let min = Infinity;
-    let max = -Infinity;
-    for (let i = 0; i < footprint.length; i += 2) {
-      const h = groundHeight(footprint[i] / M, footprint[i + 1] / M);
-      min = Math.min(min, h);
-      max = Math.max(max, h);
-    }
-    return { min, max };
+    const levels = resample([...footprint, footprint[0], footprint[1]], 5).map(([x, z]) => floorAt(x, z));
+    return { min: Math.min(...levels), max: Math.max(...levels) };
   };
-  {
-    for (const s of decor.stands) {
-      const c = Math.cos(s.a);
-      const d = Math.sin(s.a);
-      const fx = s.x + (c * s.d) / 2;
-      const fz = s.z + (d * s.d) / 2;
-      const { max } = groundRange([fx, fz, fx - (d * s.l) / 2, fz + (c * s.l) / 2, fx + (d * s.l) / 2, fz - (c * s.l) / 2]);
-      shell.solid.place([fx, max, fz], Math.atan2(-c, -d));
-      buildStand(shell.solid, { length: s.l, depth: s.d, foundation: 6, row: lite ? 1.1 : 0.85, dark: hasDarkSeats(s.n) }, REAL_PALETTE);
-    }
+  for (const s of decor.stands) {
+    const c = Math.cos(s.a);
+    const d = Math.sin(s.a);
+    /** Sol à `t` mètres derrière le premier rang, `along` mètres sur le côté. */
+    const under = (t: number, along: number) => floorAt(s.x + c * (s.d / 2 - t) - d * along, s.z + d * (s.d / 2 - t) + c * along);
+    const across = Array.from({ length: 7 }, (_, i) => mix(-s.l / 2, s.l / 2, i / 6));
+    const behind = Math.min(...across.map((along) => under(s.d, along)));
+    // Assez haut pour que le talus reste sous les gradins.
+    const base = Math.max(...across.flatMap((along) => [0, 0.25, 0.5, 0.75, 1].map((k) => under(k * s.d, along) - (k ? standClearance(k * s.d) : 0))));
+    shell.solid.place([s.x + (c * s.d) / 2, base, s.z + (d * s.d) / 2], Math.atan2(-c, -d));
+    buildStand(shell.solid, { length: s.l, depth: s.d, foundation: 7, behind: behind - base, row: lite ? 1.1 : 0.85, dark: hasDarkSeats(s.n) }, REAL_PALETTE);
   }
   {
     shell.solid.place();
@@ -741,7 +765,9 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       else buildHouse(shell, b.p, at, i, REAL_PALETTE);
     });
   }
-  const deck = 5.6;
+  /** Hauteur du tablier des passerelles au-dessus de la piste (m), et leur demi-largeur. */
+  const DECK = 5.6;
+  const FOOTBRIDGE = 1.7;
   /** Passerelle de la ligne droite des stands, qui porte les feux du départ : point au-dessus de la piste, hauteur du sol et orientation. */
   let startBridge = { x: 0, y: 0, z: 0, angle: 0 };
   {
@@ -785,11 +811,21 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const cx = (ax + bx) / 2;
       const cz = (az + bz) / 2;
       const over = crossings(track, bridge);
-      const y = Math.max(groundRange(bridge).max, ...over.map(({ u }) => trackHeight(u)));
+      const road = Math.max(...over.map(({ u }) => trackHeight(u)));
+      const banks = [floorAt(ax, az), floorAt(bx, bz)];
+      // Le dernier pont est une route, de talus à talus : son tablier est à leur niveau.
+      const onBanks = Math.min(...banks) > road + 3;
+      const y = onBanks ? Math.max(...banks) + 0.15 - DECK : road;
+      const half = onBanks ? 4 : FOOTBRIDGE;
       const start = over.find(({ u }) => Math.min(u, N - u) * step < 60);
       const angle = -Math.atan2(bz - az, bx - ax);
       shell.solid.place([cx, y, cz], angle);
-      buildBridge(shell.solid, length, deck, 6, REAL_PALETTE);
+      const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+      const ground = (end: number, out: number, along: number) => {
+        const x = end * (length / 2 + out);
+        return floorAt(cx + x * cos + along * sin, cz - x * sin + along * cos) - y;
+      };
+      buildBridge(shell.solid, { length, deck: DECK, half, ground, piers: start ? [] : piersOf(length, over) }, REAL_PALETTE);
       if (start) {
         const t = dir(path, start.u, 14);
         const ahead = Math.sign(Math.sin(angle) * t[0] + Math.cos(angle) * t[1]) || 1;
@@ -801,9 +837,9 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       fixed.add(group);
       for (const s of [-1, 1]) {
         // Le nom est centré au-dessus de la piste ; l'habillage penche vers l'extérieur, des deux côtés.
-        const signs = over.map(({ along }) => [14, 1.75, banner, 1.86, along] as const);
-        for (const [width, height, material, out, along] of [[length, 1.8, ribs, 1.83, 0] as const, ...signs]) {
-          const face = add(group, new THREE.PlaneGeometry(width, height), material, along, deck + 0.15, s * out);
+        const signs = over.map(({ along }) => [14, 1.75, banner, half + 0.16, along] as const);
+        for (const [width, height, material, out, along] of [[length, 1.8, ribs, half + 0.13, 0] as const, ...signs]) {
+          const face = add(group, new THREE.PlaneGeometry(width, height), material, along, DECK + 0.15, s * out);
           face.rotation.set(Math.atan(0.22 / 1.8), s < 0 ? Math.PI : 0, 0, 'YXZ');
           face.castShadow = false;
           if (material === banner) face.renderOrder = 1;
@@ -813,22 +849,43 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
   }
   {
     const road = painted(standard({ map: asphalt, color: '#dcdbd6', roughness: 0.95 }, 0.35), 1);
+    const rails = decor.rails.flatMap((l) => {
+      const points = resample(l, 5);
+      return points.slice(1).map((b, i) => [...points[i], ...b] as const);
+    });
+    /** Largeur libre d'une voie de ce côté : elle s'arrête au pied d'une barrière, sans la traverser. */
+    const clearWidth = (x: number, z: number, nx: number, nz: number, halfWidth: number) => {
+      if (track.groundDistance(x / M, z / M) * M > 40) return halfWidth;
+      let width = halfWidth;
+      for (const [ax, az, bx, bz] of rails) {
+        if (Math.abs(ax - x) + Math.abs(az - z) > halfWidth + 12) continue;
+        const [ex, ez] = [bx - ax, bz - az];
+        const across = nx * ez - nz * ex;
+        if (Math.abs(across) < 1e-6) continue;
+        const reach = ((ax - x) * ez - (az - z) * ex) / across;
+        const along = ((ax - x) * nz - (az - z) * nx) / across;
+        if (reach > 0 && along >= 0 && along <= 1) width = Math.min(width, Math.max(0, reach - 0.3));
+      }
+      return width;
+    };
     for (const [halfWidth, l] of decor.ways) {
-      const points = resample(l, 7);
+      const points = resample(l, 3);
       const position: number[] = [];
       const uv: number[] = [];
       const indices: number[] = [];
+      const lanes = Math.max(2, Math.ceil(halfWidth / 1.5));
       points.forEach(([px, pz], i) => {
         const [nx, nz] = sideways(points, i);
-        for (const s of [-1, 1]) {
-          const x = px + nx * halfWidth * s;
-          const z = pz + nz * halfWidth * s;
-          position.push(x, groundHeight(x / M, z / M) + 0.1, z);
+        const [left, right] = [-1, 1].map((s) => s * clearWidth(px, pz, nx * s, nz * s, halfWidth));
+        for (let lane = 0; lane <= lanes; lane++) {
+          const offset = clamp(mix(-halfWidth, halfWidth, lane / lanes), left, right);
+          const [x, z] = [px + nx * offset, pz + nz * offset];
+          position.push(x, floorAt(x, z) + 0.09, z);
           uv.push(x / 6, z / 6);
-        }
-        if (i < points.length - 1) {
-          const r = i * 2;
-          indices.push(r, r + 1, r + 2, r + 1, r + 3, r + 2);
+          if (lane === lanes || i === points.length - 1) continue;
+          const r = i * (lanes + 1) + lane;
+          const below = r + lanes + 1;
+          indices.push(r, r + 1, below, r + 1, below + 1, below);
         }
       });
       add(fixed, geometryFrom({ position, uv, index: indices }), road).castShadow = false;
@@ -882,7 +939,7 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     );
     // Cinq boîtiers de quatre lampes pendus sous la passerelle ; seules les deux du bas servent au départ. À droite, l'horloge.
     const rack = new THREE.Group();
-    rack.position.set(startBridge.x, startBridge.y + deck - 0.75, startBridge.z);
+    rack.position.set(startBridge.x, startBridge.y + DECK - 0.75, startBridge.z);
     rack.rotation.y = startBridge.angle;
     fixed.add(rack);
     // Longeron plaqué sous l'habillage, tenu par des équerres jusque sous le tablier.
@@ -964,9 +1021,9 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       const barrier = barrierAt(u, side);
       const onBarrier = barrier < 16;
       const group = place(u, side * (onBarrier ? barrier - 0.4 : HALF_WIDTH + 3.2));
-      if (onBarrier) group.position.y = groundHeight(group.position.x / M, group.position.z / M);
+      if (onBarrier) group.position.y = floorAt(group.position.x, group.position.z);
       const board = new THREE.Group();
-      board.position.y = onBarrier ? 1.52 : 0.5;
+      board.position.y = onBarrier ? 1.52 : 0.44;
       board.rotation.z = onBarrier ? 0 : -0.16;
       group.add(board);
       add(board, new THREE.PlaneGeometry(1.35, 1), face, -0.05, 0, 0).rotation.y = -Math.PI / 2;
@@ -1005,8 +1062,8 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
     const tower = decor.stands.find((s) => s.n === 'J');
     if (tower) {
       const [x, z] = [tower.x - Math.cos(tower.a) * 24, tower.z - Math.sin(tower.a) * 24];
-      solid.place([x, groundHeight(x / M, z / M), z], tower.a);
-      truss(solid, [0, -1, 0], [0, 27, 0], 2.6, '#55595c', 0.14);
+      solid.place([x, floorAt(x, z), z], tower.a);
+      truss(solid, [0, -2, 0], [0, 27, 0], 2.6, '#55595c', 0.14);
       solid.box([-2, 27, -2], [2, 27.2, 2], REAL_PALETTE.steel, { closed: true });
     }
     solid.place();
@@ -1118,7 +1175,7 @@ function addTrees(scene: THREE.Scene, trees: number[], groundHeight: Track['grou
       list.forEach((i, j) => {
         const height = trees[i + 2] * (species === 'round' ? 1.2 : 1.45);
         const k = random();
-        placed.position.set(trees[i], groundHeight(trees[i] / M, trees[i + 1] / M), trees[i + 1]);
+        placed.position.set(trees[i], groundHeight(trees[i] / M, trees[i + 1] / M) - 0.25, trees[i + 1]);
         placed.rotation.y = k * 6;
         placed.scale.set(height, height * (0.9 + k * 0.25), height);
         placed.updateMatrix();

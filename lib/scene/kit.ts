@@ -58,16 +58,21 @@ type StandShape = {
   depth: number;
   /** Profondeur des poteaux sous le sol. */
   foundation: number;
+  /** Hauteur du sol au pied du dossier, par rapport au premier rang. */
+  behind: number;
   /** Profondeur d'un rang : plus grande, elle allège la tribune. */
   row: number;
   dark: boolean;
 };
 
+/** Hauteur de la sous-face des gradins à `t` mètres derrière le premier rang : le sol ne doit pas la dépasser. */
+export const standClearance = (t: number) => 0.4 + t * 0.5;
+
 /**
  * Tribune : longueur en x, premier rang en z = 0, dossier vers z positif (mètres). Des gradins à sièges coupés
  * d'escaliers, posés sur une charpente ouverte à l'arrière.
  */
-export function buildStand(parts: Parts, { length, depth, foundation, row, dark }: StandShape, palette: Palette): void {
+export function buildStand(parts: Parts, { length, depth, foundation, behind, row, dark }: StandShape, palette: Palette): void {
   const { quad, beam, box } = parts;
   const rows = Math.max(4, Math.round(depth / row));
   const tread = depth / rows;
@@ -133,8 +138,9 @@ export function buildStand(parts: Parts, { length, depth, foundation, row, dark 
   beam([-x, brace, back], [x, brace, back], 0.28, palette.steel);
   for (let i = 0; i < bays; i += 2) {
     const [a, b] = [i, i + 1].map((k) => mix(-x + 0.3, x - 0.3, k / bays));
-    beam([a, 0, back], [b, brace, back], 0.16, palette.steel);
-    beam([b, 0, back], [a, brace, back], 0.16, palette.steel);
+    if (behind > brace - 1) continue;
+    beam([a, behind - 0.3, back], [b, brace, back], 0.16, palette.steel);
+    beam([b, behind - 0.3, back], [a, brace, back], 0.16, palette.steel);
   }
 
   /* Bardage du haut, garde-corps des côtés. */
@@ -357,10 +363,23 @@ export function buildHouse(
   }
 }
 
-/** Passerelle : tablier caréné, piles et escaliers ; origine au milieu, au niveau du sol, tablier le long de x. */
-export function buildBridge({ quad, box, beam }: Parts, length: number, deck: number, foundation: number, palette: Palette): void {
+type BridgeShape = {
+  length: number;
+  /** Hauteur du tablier, et sa demi-largeur. */
+  deck: number;
+  half: number;
+  /** Hauteur du sol à `out` mètres au-delà d'un bout (-1 ou 1), `along` mètres le long de la piste. */
+  ground: (end: number, out: number, along: number) => number;
+  /** Écarts au milieu où une pile soutient le tablier. */
+  piers: number[];
+};
+
+/**
+ * Pont ou passerelle : tablier caréné le long de x, origine au milieu. Un bout qui arrive sur un talus y prend appui ;
+ * l'autre repose sur une pile et descend par un escalier jusqu'au sol.
+ */
+export function buildBridge({ quad, box, beam }: Parts, { length, deck, half, ground, piers }: BridgeShape, palette: Palette): void {
   const x = length / 2;
-  const half = 1.7;
   box([-x, deck - 0.35, -half], [x, deck, half], palette.concrete, { closed: true, top: palette.step });
   for (const s of [-1, 1]) {
     // Habillage plein, légèrement penché vers l'extérieur.
@@ -370,29 +389,46 @@ export function buildBridge({ quad, box, beam }: Parts, length: number, deck: nu
     const inner = s * (half - 0.08);
     quad([[s * x, deck, inner], [-s * x, deck, inner], [-s * x, deck + 1.05, high], [s * x, deck + 1.05, high]], palette.frame);
     beam([-x, deck + 1.12, high], [x, deck + 1.12, high], 0.12, palette.steel);
-
-    // Piles en V, puis l'escalier qui descend le long de la piste.
+  }
+  for (const at of piers) {
+    const s = Math.sign(at) || 1;
+    box([at - 0.4, ground(s, Math.abs(at) - x, 0) - 2, -half * 0.75], [at + 0.4, deck - 0.3, half * 0.75], palette.concrete, { foot: 0.8 });
+  }
+  for (const s of [-1, 1]) {
     const foot = s * (x - 1.6);
-    box([foot - 0.55, -foundation, -0.75], [foot + 0.55, deck - 2, 0.75], palette.concrete, { foot: 0.8 });
-    beam([foot, deck - 2.4, 0], [foot, deck - 0.4, -half + 0.3], 0.7, palette.concrete);
-    beam([foot, deck - 2.4, 0], [foot, deck - 0.4, half - 0.3], 0.7, palette.concrete);
+    const level = ground(s, -1.6, 0);
+    if (Math.max(level, ground(s, 2, 0)) > deck - 1.6) {
+      // Culée : le tablier s'appuie sur le talus.
+      const [a, b] = [s * (x + 0.4), s * (x - 1.6)].sort((m, n) => m - n);
+      box([a, level - 2, -half], [b, deck - 0.3, half], palette.concrete, { foot: 0.8 });
+      continue;
+    }
+    // Pile en V, puis l'escalier qui descend le long de la piste.
+    const fork = Math.max(level + 0.6, deck - 2.4);
+    box([foot - 0.55, level - 2, -0.75], [foot + 0.55, fork + 0.4, 0.75], palette.concrete, { foot: 0.8 });
+    beam([foot, fork, 0], [foot, deck - 0.4, -half + 0.3], 0.7, palette.concrete);
+    beam([foot, fork, 0], [foot, deck - 0.4, half - 0.3], 0.7, palette.concrete);
     const [a, b] = [s * x, s * (x - 2.2)].sort((m, n) => m - n);
-    const steps = 14;
-    const run = deck * 1.55;
+    // Le bas de l'escalier dépend du sol là où il arrive.
+    let bottom = level;
+    for (let i = 0; i < 4; i++) bottom = ground(s, -1.1, half + (deck - bottom) * 1.55);
+    const drop = Math.max(deck - bottom, 0.5);
+    const steps = Math.max(2, Math.round(drop / 0.4));
+    const run = drop * 1.55;
     for (let i = 0; i < steps; i++) {
-      const y = deck * (1 - (i + 1) / steps);
+      const y = deck - (drop * (i + 1)) / steps;
       const z = half + (run * i) / steps;
       const next = half + (run * (i + 1)) / steps;
       quad([[a, y, next], [b, y, next], [b, y, z], [a, y, z]], palette.step);
-      quad([[b, y, z], [a, y, z], [a, y + deck / steps, z], [b, y + deck / steps, z]], palette.shade);
+      quad([[b, y, z], [a, y, z], [a, y + drop / steps, z], [b, y + drop / steps, z]], palette.shade);
     }
     for (const at of [a, b]) {
       const from: Vec3 = [at, deck, half];
-      const to: Vec3 = [at, 0, half + run];
+      const to: Vec3 = [at, deck - drop, half + run];
       beam([from[0], from[1] - 0.1, from[2]], [to[0], to[1] - 0.1, to[2]], 0.4, palette.white);
       beam([from[0], from[1] + 1, from[2]], [to[0], to[1] + 1, to[2]], 0.09, palette.steel);
       for (let i = 0; i <= 4; i++) {
-        const [y, z] = [deck * (1 - i / 4), half + (run * i) / 4];
+        const [y, z] = [deck - (drop * i) / 4, half + (run * i) / 4];
         beam([at, y, z], [at, y + 1, z], 0.07, palette.steel);
       }
     }

@@ -59,8 +59,8 @@ export function trackEdges({ index, step, trackHeight, groundHeight }: Track, de
 
   /** Hauteur du sol à `offset` mètres de l'axe : la piste, puis le terrain. */
   const heightAt = (u: number, offset: number, x: number, z: number) => {
-    const away = smoothstep(8, 19, Math.abs(offset));
-    return away ? mix(trackHeight(u), groundHeight(x / M, z / M) + 0.07, away) : trackHeight(u);
+    const away = smoothstep(7.5, 13, Math.abs(offset));
+    return away ? mix(trackHeight(u), groundHeight(x / M, z / M), away) : trackHeight(u);
   };
 
   return { freeWidth, runoffs, surfaceAt, heightAt };
@@ -83,6 +83,14 @@ export function crossings({ path }: Track, [ax, az, bx, bz]: number[]) {
     const along = mix(a.along, b.along, k);
     return Math.abs(along) < length / 2 ? [{ u: i + k, along }] : [];
   });
+}
+
+/** Piles d'une passerelle : de part et d'autre de la piste, puis au milieu des longues travées. */
+export function piersOf(length: number, over: { along: number }[]): number[] {
+  const beside = over.flatMap(({ along }) => [along - 10.6, along + 10.6]).sort((a, b) => a - b);
+  const inside = beside.filter((at) => Math.abs(at) < length / 2 - 6);
+  const spans = inside.slice(1).flatMap((at, i) => (at - inside[i] > 34 ? [(at + inside[i]) / 2] : []));
+  return [...inside, ...spans];
 }
 
 /** Un mur de normale `out`, dont le milieu est en (x, z) mètres, donne-t-il sur la piste ? */

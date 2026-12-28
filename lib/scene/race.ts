@@ -85,12 +85,13 @@ export function createRace(renderer: THREE.WebGLRenderer, track: Track, decor: D
       if (car.group.parent !== scene) {
         scene.add(car.group);
         car.castShadow(true);
+        car.contact.visible = true;
         car.blob.visible = car.marker.visible = false;
       }
       car.group.scale.setScalar(1);
       car.group.position.set(...p);
       if (rough && !still.matches) car.group.position.y += (Math.random() - 0.5) * 0.05 * rough;
-      car.group.rotation.set(rig.lean, -heading, pitch + rig.dip);
+      car.pose(-heading, pitch, rig.lean, rig.dip);
       car.roll(rolled, clamp(-curvature * 3.4, -0.3, 0.3));
 
       const { width, height, canvasHeight, narrow } = viewport;

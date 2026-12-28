@@ -291,10 +291,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
       // Sur la maquette, l'ombre de la voiture est un simple dégradé : celle du décor n'est pas à recalculer.
       car.castShadow(false);
       car.blob.visible = true;
+      car.contact.visible = false;
     }
     car.group.scale.setScalar(scale);
     car.group.position.set(p[0], model.heightAt(u) + 0.032, p[1]);
-    car.group.rotation.set(0, -Math.atan2(ahead[1] - behind[1], ahead[0] - behind[0]), model.slopeAt(u));
+    car.pose(-Math.atan2(ahead[1] - behind[1], ahead[0] - behind[0]), model.slopeAt(u), 0, 0);
     car.roll(distance / (scale * M), clamp(-bend * 0.3, -0.35, 0.35));
   };
 
