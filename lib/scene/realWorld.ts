@@ -765,6 +765,12 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
       else buildHouse(shell, b.p, at, i, REAL_PALETTE);
     });
   }
+  /** Point sous une tribune, à `room` mètres près. */
+  const inStand = (x: number, z: number, room: number) =>
+    decor.stands.some((s) => {
+      const [c, d] = [Math.cos(s.a), Math.sin(s.a)];
+      return Math.abs((x - s.x) * c + (z - s.z) * d) < s.d / 2 + room && Math.abs((z - s.z) * c - (x - s.x) * d) < s.l / 2 + room;
+    });
   /** Hauteur du tablier des passerelles au-dessus de la piste (m), et leur demi-largeur. */
   const DECK = 5.6;
   const FOOTBRIDGE = 1.7;
@@ -825,7 +831,13 @@ export function buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, deco
         const x = end * (length / 2 + out);
         return floorAt(cx + x * cos + along * sin, cz - x * sin + along * cos) - y;
       };
-      buildBridge(shell.solid, { length, deck: DECK, half, ground, piers: start ? [] : piersOf(length, over) }, REAL_PALETTE);
+      // Entre deux tribunes serrées, l'escalier part dans l'axe du pont plutôt que de rentrer dans les gradins.
+      const straight = (end: number) =>
+        [2, 4, 6, 8, 10].some((along) => {
+          const x = end * (length / 2 - 1.1);
+          return inStand(cx + x * cos + along * sin, cz - x * sin + along * cos, 1.2);
+        });
+      buildBridge(shell.solid, { length, deck: DECK, half, ground, piers: start ? [] : piersOf(length, over), straight }, REAL_PALETTE);
       if (start) {
         const t = dir(path, start.u, 14);
         const ahead = Math.sign(Math.sin(angle) * t[0] + Math.cos(angle) * t[1]) || 1;

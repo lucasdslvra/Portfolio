@@ -372,13 +372,15 @@ type BridgeShape = {
   ground: (end: number, out: number, along: number) => number;
   /** Écarts au milieu où une pile soutient le tablier. */
   piers: number[];
+  /** Vrai si l'escalier de ce bout (-1 ou 1) part dans l'axe du pont, faute de place le long de la piste. */
+  straight?: (end: number) => boolean;
 };
 
 /**
  * Pont ou passerelle : tablier caréné le long de x, origine au milieu. Un bout qui arrive sur un talus y prend appui ;
  * l'autre repose sur une pile et descend par un escalier jusqu'au sol.
  */
-export function buildBridge({ quad, box, beam }: Parts, { length, deck, half, ground, piers }: BridgeShape, palette: Palette): void {
+export function buildBridge({ quad, box, beam }: Parts, { length, deck, half, ground, piers, straight }: BridgeShape, palette: Palette): void {
   const x = length / 2;
   box([-x, deck - 0.35, -half], [x, deck, half], palette.concrete, { closed: true, top: palette.step });
   for (const s of [-1, 1]) {
@@ -408,28 +410,33 @@ export function buildBridge({ quad, box, beam }: Parts, { length, deck, half, gr
     box([foot - 0.55, level - 2, -0.75], [foot + 0.55, fork + 0.4, 0.75], palette.concrete, { foot: 0.8 });
     beam([foot, fork, 0], [foot, deck - 0.4, -half + 0.3], 0.7, palette.concrete);
     beam([foot, fork, 0], [foot, deck - 0.4, half - 0.3], 0.7, palette.concrete);
-    const [a, b] = [s * x, s * (x - 2.2)].sort((m, n) => m - n);
+    const ahead = straight?.(s) ?? false;
+    // Départ de l'escalier, et passage de son repère (travers, hauteur, avancée) à celui du pont.
+    const start = ahead ? 0 : half;
+    const at = (across: number, y: number, along: number): Vec3 => (ahead ? [s * (x + along), y, -s * across] : [across, y, along]);
+    const [a, b] = ahead ? [-1.1, 1.1] : [s * x, s * (x - 2.2)].sort((m, n) => m - n);
     // Le bas de l'escalier dépend du sol là où il arrive.
     let bottom = level;
-    for (let i = 0; i < 4; i++) bottom = ground(s, -1.1, half + (deck - bottom) * 1.55);
+    for (let i = 0; i < 4; i++) {
+      const reach = start + (deck - bottom) * 1.55;
+      bottom = ahead ? ground(s, reach, 0) : ground(s, -1.1, reach);
+    }
     const drop = Math.max(deck - bottom, 0.5);
     const steps = Math.max(2, Math.round(drop / 0.4));
     const run = drop * 1.55;
     for (let i = 0; i < steps; i++) {
       const y = deck - (drop * (i + 1)) / steps;
-      const z = half + (run * i) / steps;
-      const next = half + (run * (i + 1)) / steps;
-      quad([[a, y, next], [b, y, next], [b, y, z], [a, y, z]], palette.step);
-      quad([[b, y, z], [a, y, z], [a, y + drop / steps, z], [b, y + drop / steps, z]], palette.shade);
+      const near = start + (run * i) / steps;
+      const next = start + (run * (i + 1)) / steps;
+      quad([at(a, y, next), at(b, y, next), at(b, y, near), at(a, y, near)], palette.step);
+      quad([at(b, y, near), at(a, y, near), at(a, y + drop / steps, near), at(b, y + drop / steps, near)], palette.shade);
     }
-    for (const at of [a, b]) {
-      const from: Vec3 = [at, deck, half];
-      const to: Vec3 = [at, deck - drop, half + run];
-      beam([from[0], from[1] - 0.1, from[2]], [to[0], to[1] - 0.1, to[2]], 0.4, palette.white);
-      beam([from[0], from[1] + 1, from[2]], [to[0], to[1] + 1, to[2]], 0.09, palette.steel);
+    for (const edge of [a, b]) {
+      beam(at(edge, deck - 0.1, start), at(edge, deck - drop - 0.1, start + run), 0.4, palette.white);
+      beam(at(edge, deck + 1, start), at(edge, deck - drop + 1, start + run), 0.09, palette.steel);
       for (let i = 0; i <= 4; i++) {
-        const [y, z] = [deck - (drop * i) / 4, half + (run * i) / 4];
-        beam([at, y, z], [at, y + 1, z], 0.07, palette.steel);
+        const [y, along] = [deck - (drop * i) / 4, start + (run * i) / 4];
+        beam(at(edge, y, along), at(edge, y + 1, along), 0.07, palette.steel);
       }
     }
   }
