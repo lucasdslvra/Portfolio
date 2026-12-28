@@ -208,10 +208,11 @@ async function createStage({ projects, assets, record }: SceneData): Promise<Sta
   const sightLines = stations.flatMap(({ toWorld }): [THREE.Vector3, THREE.Vector3][] => [
     [toWorld(-3, 0, 0), toWorld(-1.5, 0, 15)],
     [toWorld(9, 0, 0), toWorld(3, 0, 15)],
+    [toWorld(5.5, 0, 0), toWorld(2, 0, 15)],
     [toWorld(2, 0, 0), toWorld(1, 0, 15)],
     [toWorld(-3, 0, 0.2), toWorld(10, 0, 0)],
   ]);
-  addModelTrees(model, track, decor, sightLines, lite);
+  addModelTrees(model, track, decor, sightLines, quality);
   freezeModel(model);
 
   scene.add(car.group);
