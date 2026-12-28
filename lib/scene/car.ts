@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { loadTexture } from './meshes';
+import { sharpMask } from './realism';
 import type { CarAssets, Quality } from './types';
 
 /** Position et taille d'un tableau compressé dans le fichier (octets). */
@@ -110,6 +111,17 @@ function buildMarker(): THREE.Mesh {
   return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: '#c4161c' }));
 }
 
+/** Pièce de la voiture : alpha nul dans l'image intermédiaire, pour que le flou de mouvement la laisse nette (raceEffects.ts). */
+function keepSharp<T extends THREE.Material>(material: T): T {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSharpMask = sharpMask;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uSharpMask;')
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1. - uSharpMask;');
+  };
+  return material;
+}
+
 /**
  * Porsche 992 GT3 R « Rexy », d'après le modèle de toddeppe (Sketchfab, CC BY 4.0), allégé pour le web.
  * Repère en mètres : x vers l'avant, y vers le haut, z vers la droite.
@@ -133,7 +145,7 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
       wheels.push({ hub, spin, radius, front, side });
     }
   }
-  const tail = new THREE.MeshBasicMaterial({ color: BRAKE_OFF });
+  const tail = keepSharp(new THREE.MeshBasicMaterial({ color: BRAKE_OFF }));
   const blob = buildBlob();
   const contact = buildContact();
   const marker = buildMarker();
@@ -174,9 +186,9 @@ export function buildCar(assets: CarAssets, { lite, anisotropy }: Quality) {
       parent.add(mesh);
       return mesh;
     };
-    add(group, 'body', paint);
+    add(group, 'body', keepSharp(paint));
     // Pour l'ombre, un simple plancher remplace les pièces intérieures, qui doubleraient son coût.
-    add(group, 'trim', parts, true, false);
+    add(group, 'trim', keepSharp(parts), true, false);
     const floor = new THREE.Mesh(new THREE.BoxGeometry(4, 0.5, 1.5), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
     floor.position.set(-0.05, 0.6, 0);
     floor.castShadow = casting;

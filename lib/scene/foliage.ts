@@ -58,6 +58,8 @@ export function foliageMaterial<T extends THREE.Material>(
     alphaTest: 0.42,
     side: THREE.DoubleSide,
   });
+  // dFdx : à demander explicitement sur les vieux navigateurs, en WebGL 1.
+  Object.assign(material, { extensions: { derivatives: true } });
   const lit = material.onBeforeCompile;
   const key = material.customProgramCacheKey();
   material.customProgramCacheKey = () => `${key}-foliage`;

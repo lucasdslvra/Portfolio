@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { crossings, facesTrack, HALF_WIDTH, KERB_WIDTH, piersOf, trackEdges } from './edges';
+import { crossings, drawFootprints, facesTrack, HALF_WIDTH, KERB_WIDTH, piersOf, trackEdges } from './edges';
 import { clamp, mix, seeded, smoothstep, type Pt } from './math';
 import { BRAKING_SLABS, INFIELD, SAUSAGES, TEETH, type RunoffKind } from './kerbs';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
@@ -15,15 +15,19 @@ import {
   REAL_PALETTE,
   truss,
 } from './kit';
-import { matte } from './matte';
+import { matte, type Surface } from './matte';
 import { canvasTexture, geometryFrom, gridIndex, mergeStatic, splitInTiles, tvFont } from './meshes';
 import { buildAtlas, createParts } from './parts';
+import { atmosphere, bakeOcclusion, occlusionMap } from './realism';
+import { buildSky } from './sky';
 import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
 
-const GRASS_TILE = 14;
 /** Écarts à l'axe (m) où se plient les bas-côtés : les mêmes pour l'herbe et ce qu'on pose dessus, qui suivent ainsi le même relief. */
 const FOLDS = [8, 10, 12.5, 15, 17.5, 20, 24, 28, 32, 36, 40, 44, 48, 53];
+/** Force du soleil, et recul de sa caméra d'ombres (m). */
+const SUNLIGHT = 3;
+const SUN_DISTANCE = 109.5;
 const LAMP_OFF = '#3a0d0e';
 const LAMP_ON = '#ff3b2e';
 /** Côté des dalles du décor (m), et nombre d'indices à partir duquel un maillage est découpé. */
@@ -38,34 +42,6 @@ const BRAKING_BOARDS = [
   { distance: 4214, side: -1 },
 ];
 
-const SKY_VERTEX = `
-  varying vec3 direction;
-  void main() {
-    direction = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-  }
-`;
-const SKY_FRAGMENT = `
-  varying vec3 direction;
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3. - 2. * f);
-    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-  }
-  void main() {
-    vec3 v = normalize(direction);
-    float y = max(v.y, 0.);
-    vec3 color = mix(vec3(.894, .91, .902), vec3(.5, .64, .77), pow(y, .55));
-    if (v.y > .015) {
-      vec2 p = v.xz / (y + .16) * 1.7;
-      float clouds = noise(p) * .55 + noise(p * 2.1) * .29 + noise(p * 4.3) * .16;
-      color = mix(color, vec3(.97, .965, .95), smoothstep(.45, .75, clouds) * smoothstep(.02, .2, y) * .85);
-    }
-    gl_FragColor = vec4(color, 1.);
-  }
-`;
-
 type Offset = number | ((k: number) => number);
 type RibbonOptions = {
   cols?: number;
@@ -73,8 +49,6 @@ type RibbonOptions = {
   folded?: boolean;
   /** Taille d'un motif de texture, en travers et en long (m). */
   tile?: Pt;
-  /** Texture plaquée sur le sol plutôt que le long de la piste. */
-  world?: number;
   shade?: (offset: number, u: number) => number;
   rise?: number;
   /** Pas du ruban ; sous 1, il est découpé en tiers même hors des épingles. */
@@ -112,11 +86,12 @@ function sideways(points: Pt[], i: number): Pt {
  * Circuit à l'échelle 1, en mètres, pour les vues Poursuite et Hélico du hot lap. Tracé, altitudes,
  * tribunes, bâtiments, rails et passerelles viennent de relevés cartographiques (decor.json).
  */
-export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, { lite, anisotropy }: Quality) {
+export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, decor: Decor, { lite, anisotropy }: Quality, skyUrl: string) {
   const { step, path, dir, at, trackHeight, groundHeight, index, uOf, lineAt, linePoint, bends, kerbs, grid, fineGrid } = track;
   const { freeWidth, runoffs, heightAt } = trackEdges(track, decor);
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog('#e4e8e6', 350, 2300);
+  // Brume des rares matières qui ne la calculent pas elles-mêmes (matte.ts) : même teinte, déjà passée par l'étalonnage.
+  scene.fog = new THREE.Fog(new THREE.Color(0.7, 0.75, 0.79), 350, 2300);
   const random = seeded(11);
   const texture = (w: number, h: number, draw: Parameters<typeof canvasTexture>[3], repeat = true) =>
     canvasTexture(w, h, anisotropy, draw, repeat);
@@ -136,16 +111,9 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
   const shell = { solid: createParts(), glass: createParts() };
 
   /* ——— Ciel et lumière de fin d'après-midi ——— */
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(3000, 24, 16),
-    new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT }),
-  );
-  sky.frustumCulled = false;
-  sky.renderOrder = 9; // dessiné en dernier : seulement là où rien ne le cache
-  scene.add(sky);
-  scene.environment = buildEnvironment(renderer, sky);
+  const { mesh: sky, reflect } = buildSky(renderer, scene, skyUrl);
 
-  const sun = new THREE.DirectionalLight('#fff3dc', 2.3);
+  const sun = new THREE.DirectionalLight('#ffeacb', SUNLIGHT);
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(lite ? 1024 : 1536);
   sun.shadow.bias = -0.0004;
@@ -154,23 +122,13 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
 
   yield;
   /* ——— Sol ——— */
-  const speckle = (ctx: CanvasRenderingContext2D, size: number, count: number, color: (v: number) => string, from: number, to: number) => {
-    for (let i = 0; i < count; i++) {
-      ctx.fillStyle = color(Math.floor(from + random() * (to - from)));
-      ctx.fillRect(random() * size, random() * size, 1 + random() * 2.4, 1 + random() * 2.4);
-    }
-  };
-  const grass = matte(
-    {
-      map: texture(512, 512, (ctx, w) => {
-        ctx.fillStyle = '#72804a';
-        ctx.fillRect(0, 0, w, w);
-        speckle(ctx, w, 14000, (v) => `rgba(${v + 14},${v + 26},${v - 26},.38)`, 60, 150);
-      }),
-      vertexColors: true,
-    },
-    0.35,
-  );
+  const occlusion = occlusionMap(grid.x * M, grid.z * M, (grid.cols - 1) * grid.step * M, (grid.rows - 1) * grid.step * M);
+  const ASPHALT: Surface = { kind: 'ground', tile: 1.1, grain: 0.42, patches: 0.22, relief: 0.75, wear: 0.3, polish: 0.7, occlusion };
+  const PAINT: Surface = { kind: 'ground', tile: 1.3, grain: 0.22, patches: 0.2, relief: 0.35, wear: 0.3, occlusion };
+  const GRAVEL: Surface = { kind: 'ground', tile: 1.6, grain: 0.55, patches: 0.35, relief: 2.2, occlusion };
+  const GRASS: Surface = { kind: 'ground', tile: 2.6, grain: 0.6, patches: 0.6, relief: 1.5, wear: 0.2, occlusion };
+  const MASONRY: Surface = { kind: 'wall', tile: 4, grain: 0.12, patches: 0.16, relief: 0.35, wear: 0.3 };
+  const grass = matte({ color: '#738248', vertexColors: true }, 0.35, 'sky', { surface: GRASS, translucency: 0.5 });
   /** Teinte de l'herbe : plaques sèches, zones grasses et creux, à grande échelle pour casser la répétition. */
   const grassTint = (x: number, z: number): [number, number, number] => {
     const broad = Math.sin(x * 0.013 + Math.sin(z * 0.017) * 1.7) * Math.cos(z * 0.011 - Math.sin(x * 0.007) * 1.3);
@@ -183,7 +141,6 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
   {
     const position: number[] = [];
     const normal: number[] = [];
-    const uv: number[] = [];
     const color: number[] = [];
     const indices: number[] = [];
     const { heights, cols, rows } = fineGrid;
@@ -207,7 +164,6 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
       const tone = 0.95 + 0.1 * random();
       position.push(x, heights[k] - sink, z);
       normal.push(slope.x, slope.y, slope.z);
-      uv.push(x / GRASS_TILE, z / GRASS_TILE);
       color.push(...grassTint(x, z).map((c) => c * tone));
       known.set(k, known.size);
       return known.size - 1;
@@ -223,11 +179,11 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
         }
       }
     }
-    const geometry = geometryFrom({ position, normal, uv, color, index: indices });
+    const geometry = geometryFrom({ position, normal, color, index: indices });
     ground = add(scene, geometry, grass);
     ground.castShadow = false;
 
-    const horizon = new THREE.Mesh(new THREE.RingGeometry(600, 2900, 40), matte({ color: '#74805a' }, 0.3));
+    const horizon = new THREE.Mesh(new THREE.RingGeometry(600, 2900, 40), matte({ color: '#74805a' }, 0.3, 'sky', { surface: { kind: 'ground', tile: 40, grain: 0.3, patches: 0.5 } }));
     horizon.rotation.x = -Math.PI / 2;
     horizon.position.y = 1;
     scene.add(horizon);
@@ -315,10 +271,10 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
     return out;
   };
   const ribbon = (from: number, to: number, a: Offset, b: Offset, lift: number, material: THREE.MeshLambertMaterial, options: RibbonOptions = {}) => {
-    const { folded, tile = [6, 6], world, shade, rise = 0, step: stride = 1 } = options;
+    const { folded, tile, shade, rise = 0, step: stride = 1 } = options;
     const us = slices(from, to, stride);
     const position: number[] = [];
-    const uv: number[] = [];
+    const uv: number[] | undefined = tile && [];
     const color: number[] | undefined = shade || material.vertexColors ? [] : undefined;
     const indices: number[] = [];
     const resolve = (offset: Offset, k: number) => (typeof offset === 'function' ? offset(k) : offset);
@@ -337,11 +293,10 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
         // Au-delà du bas-côté, on est sur le maillage du terrain, plus grossier : il faut un peu plus de marge.
         const margin = folded && material !== grass ? 0.12 * smoothstep(14, 22, Math.abs(offset)) : 0;
         position.push(p[0], p[1] + lift + margin + rise * e, p[2]);
-        if (world) uv.push(p[0] / world, p[2] / world);
-        else uv.push(offset / tile[0], (u * step) / tile[1]);
+        if (tile) uv?.push(offset / tile[0], (u * step) / tile[1]);
         if (color) {
           const tone = shade ? shade(offset, u) : 1;
-          color.push(...(world === GRASS_TILE ? grassTint(p[0], p[2]) : [tone, tone, tone]));
+          color.push(...(material === grass ? grassTint(p[0], p[2]) : [tone, tone, tone]));
         }
         if (i < us.length - 1 && j < cols) {
           const w = cols + 1;
@@ -357,49 +312,36 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
 
   yield;
   /* ——— Piste : enrobé, gomme sur la trajectoire, lignes blanches, bas-côtés ——— */
-  const asphalt = texture(512, 512, (ctx, w) => {
-    ctx.fillStyle = '#5b5b5c';
-    ctx.fillRect(0, 0, w, w);
-    speckle(ctx, w, 18000, (v) => `rgba(${v},${v},${v + 2},.38)`, 40, 150);
-  });
-  ribbon(0, N, -HALF_WIDTH, HALF_WIDTH, 0, matte({ map: asphalt, vertexColors: true }, 0.4), {
+  const asphalt = matte({ color: '#595b5f', vertexColors: true }, 0.4, 'sky', { surface: ASPHALT });
+  ribbon(0, N, -HALF_WIDTH, HALF_WIDTH, 0, asphalt, {
     cols: 8,
     shade: (offset, u) => 1.02 - 0.3 * Math.exp(-(((offset - lineAt(u)) / 1.9) ** 2)) + 0.05 * Math.sin(u * 0.9 + offset * 3) + 0.04 * Math.sin(u * 0.11 + Math.sign(offset)),
   });
-  const white = painted(matte({ color: '#f1f0ec' }), 3);
+  const paint = (color: string, layer: number) => painted(matte({ color }, 0.5, 'sky', { surface: PAINT }), layer);
+  const white = paint('#f1f0ec', 3);
   for (const s of [-1, 1]) {
     ribbon(0, N, s * (HALF_WIDTH - 0.32), s * (HALF_WIDTH - 0.16), 0.012, white);
     // Pas d'herbe entre les deux branches du dernier virage : l'entrée des stands et son îlot y sont posés.
     const [from, to] = s < 0 ? [4244 / step, N + 4172 / step] : [0, N];
-    ribbon(from, to, s * HALF_WIDTH, s * 20, -0.02, grass, { folded: true, world: GRASS_TILE });
+    ribbon(from, to, s * HALF_WIDTH, s * 20, -0.02, grass, { folded: true });
   }
 
   yield;
   /* Dégagements : graviers, enrobé et bandes peintes, du fond vers le dessus, jusque sous le vibreur. */
-  const gravel = painted(
-    matte(
-      {
-        map: texture(256, 256, (ctx, w) => {
-          ctx.fillStyle = '#c4b698';
-          ctx.fillRect(0, 0, w, w);
-          speckle(ctx, w, 9000, (v) => `rgba(${v + 40},${v + 26},${v},.4)`, 90, 200);
-        }),
-      },
-      0.4,
-    ),
-    1,
-  );
-  const apron = painted(matte({ map: asphalt, color: '#dcdcdd' }, 0.35), 2);
-  const oldTrack = painted(matte({ map: asphalt, color: '#dcdcdd' }, 0.35), 4);
-  const green = painted(matte({ color: '#25905f' }), 3);
-  const blue = painted(matte({ color: '#2a90c8' }), 4);
+  const gravel = painted(matte({ color: '#c1b396' }, 0.4, 'sky', { surface: GRAVEL }), 1);
+  /** Enrobé des dégagements et des voies : celui de la piste, plus terne et sans gomme. */
+  const tarmac = (color: string, layer: number) => painted(matte({ color }, 0.35, 'sky', { surface: ASPHALT }), layer);
+  const apron = tarmac('#4c4e51', 2);
+  const oldTrack = tarmac('#4c4e51', 4);
+  const green = paint('#25905f', 3);
+  const blue = paint('#2a90c8', 4);
   {
     const looks: Record<RunoffKind, [THREE.MeshLambertMaterial, number]> = {
       gravel: [gravel, 0.012], asphalt: [apron, 0.024], green: [green, 0.026], oldTrack: [oldTrack, 0.03], blue: [blue, 0.034],
     };
     for (const { kind, side, from, to, inner, outer } of runoffs) {
       const [material, lift] = looks[kind];
-      ribbon(from, to, (k) => side * inner(k), (k) => side * outer(k), lift, material, { folded: true, world: 6.5 });
+      ribbon(from, to, (k) => side * inner(k), (k) => side * outer(k), lift, material, { folded: true });
     }
   }
 
@@ -414,7 +356,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
           ctx.fillStyle = '#c4161c';
           ctx.fillRect(0, 0, w, h / 2);
         }),
-      }),
+      }, 0.5, 'sky', { surface: PAINT }),
       6,
     );
     const teeth = painted(
@@ -432,10 +374,10 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
             ctx.fill();
           }
         }),
-      }),
+      }, 0.5, 'sky', { surface: PAINT }),
       5,
     );
-    const orange = painted(matte({ color: '#df6a2c' }), 6);
+    const orange = paint('#df6a2c', 6);
     const tapered = (length: number, width: number, over: number) => (k: number) => width * smoothstep(0, over, Math.min(k, 1 - k) * length);
     for (const { start, end, side } of kerbs) {
       const width = tapered((end - start) * step, KERB_WIDTH, 5);
@@ -499,19 +441,17 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
       const around = resample([...outline, outline[0]].flat(), 4).slice(0, -1);
       const rings = Math.ceil(Math.max(...outline.map(([x, z]) => Math.hypot(x - cx, z - cz))) / 5);
       const position: number[] = [];
-      const uv: number[] = [];
       const indices: number[] = [];
       for (let r = 0; r <= rings; r++) {
         around.forEach(([px, pz], i) => {
           const [x, z] = [mix(cx, px, mix(inside, outside, r / rings)), mix(cz, pz, mix(inside, outside, r / rings))];
           position.push(x, levelAt(x, z) + lift, z);
-          uv.push(x / 6.5, z / 6.5);
           if (r === rings) return;
           const [a, b] = [r * around.length + i, r * around.length + ((i + 1) % around.length)];
           indices.push(a, b, a + around.length, b, b + around.length, a + around.length);
         });
       }
-      const mesh = add(fixed, geometryFrom({ position, uv, index: indices }), material);
+      const mesh = add(fixed, geometryFrom({ position, index: indices }), material);
       material.side = THREE.DoubleSide;
       mesh.castShadow = false;
     };
@@ -524,7 +464,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
     const between = (p: Pt | readonly [number, number], q: readonly [number, number], k: number): Pt => [mix(p[0], q[0], k), mix(p[1], q[1], k)];
     ['#c4261c', '#f1f0ec', '#2a90c8'].forEach((color, i) => {
       const [k, l] = [i / 3, (i + 1) / 3];
-      patch([between(a, d, k), between(b, c, k), between(b, c, l), between(a, d, l)], 0.04, painted(matte({ color }), 5));
+      patch([between(a, d, k), between(b, c, k), between(b, c, l), between(a, d, l)], 0.04, paint(color, 5));
     });
   }
 
@@ -603,7 +543,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
         ctx.fillRect(0, 0, 2, h);
       }),
       side: THREE.DoubleSide,
-    });
+    }, 0.5, 'sky', { surface: MASONRY });
     const mesh = matte({
       map: texture(64, 64, (ctx, w) => {
         ctx.clearRect(0, 0, w, w);
@@ -858,7 +798,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
     }
   }
   {
-    const road = painted(matte({ map: asphalt, color: '#dcdbd6' }, 0.35), 1);
+    const road = tarmac('#4d4e4f', 1);
     const rails = decor.rails.flatMap((l) => {
       const points = resample(l, 5);
       return points.slice(1).map((b, i) => [...points[i], ...b] as const);
@@ -881,7 +821,6 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
     for (const [halfWidth, l] of decor.ways) {
       const points = resample(l, 3);
       const position: number[] = [];
-      const uv: number[] = [];
       const indices: number[] = [];
       const lanes = Math.max(2, Math.ceil(halfWidth / 1.5));
       points.forEach(([px, pz], i) => {
@@ -891,14 +830,13 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
           const offset = clamp(mix(-halfWidth, halfWidth, lane / lanes), left, right);
           const [x, z] = [px + nx * offset, pz + nz * offset];
           position.push(x, floorAt(x, z) + 0.09, z);
-          uv.push(x / 6, z / 6);
           if (lane === lanes || i === points.length - 1) continue;
           const r = i * (lanes + 1) + lane;
           const below = r + lanes + 1;
           indices.push(r, r + 1, below, r + 1, below + 1, below);
         }
       });
-      add(fixed, geometryFrom({ position, uv, index: indices }), road).castShadow = false;
+      add(fixed, geometryFrom({ position, index: indices }), road).castShadow = false;
     }
     // Voie des stands.
     ribbon(-150 / step, 120 / step, -10.6, -19, 0.02, road, { cols: 2, step: 3 });
@@ -932,7 +870,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
       },
       false,
     );
-    const line = add(group, new THREE.PlaneGeometry(1.7, HALF_WIDTH * 2 - 0.7), painted(matte({ map: checks }), 4), 0, 0.02, 0);
+    const line = add(group, new THREE.PlaneGeometry(1.7, HALF_WIDTH * 2 - 0.7), painted(matte({ map: checks }, 0.5, 'sky', { surface: PAINT }), 4), 0, 0.02, 0);
     line.rotation.x = -Math.PI / 2;
     line.castShadow = false;
     const glow = texture(
@@ -1078,7 +1016,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
       solid.box([-2, 27, -2], [2, 27.2, 2], REAL_PALETTE.steel, { closed: true });
     }
     solid.place();
-    const built = matte({ map: buildAtlas(anisotropy), vertexColors: true });
+    const built = matte({ map: buildAtlas(anisotropy), vertexColors: true }, 0.5, 'sky', { surface: MASONRY });
     const windows = new THREE.MeshStandardMaterial({ color: '#34444c', roughness: 0.12, metalness: 0.35, envMapIntensity: 1.1 });
     add(fixed, solid.geometry(), built);
     add(fixed, shell.glass.geometry(), windows).castShadow = false;
@@ -1093,6 +1031,10 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
   yield;
   addTrees(scene, decor.trees, groundHeight, random, { lite, anisotropy });
 
+  yield;
+  reflect();
+  bakeOcclusion(renderer, occlusion, { size: lite ? 1024 : 2048, near: 2.6, far: 11 }, (ctx) => drawFootprints(ctx, decor));
+
   // Tout le décor est immobile : ses matrices ne sont calculées qu'une fois.
   scene.updateMatrixWorld(true);
   scene.traverse((object) => {
@@ -1106,6 +1048,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
 
   return {
     scene,
+    sun,
     /** Position de la voiture sur sa trajectoire (m). */
     carAt(u: number): [number, number, number] {
       const [x, z] = linePoint(u);
@@ -1125,7 +1068,7 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
       const q = ((half * 2) / sun.shadow.mapSize.x) * 8;
       const x = Math.round(center.x / q) * q;
       const z = Math.round(center.z / q) * q;
-      sun.position.set(x - 60, center.y + 78, z + 48);
+      sun.position.set(x, center.y, z).addScaledVector(atmosphere.sun.value, SUN_DISTANCE);
       sun.target.position.set(x, center.y, z);
       sun.target.updateMatrixWorld();
       const shadow = sun.shadow.camera;
@@ -1143,32 +1086,12 @@ export function* buildRealWorld(renderer: THREE.WebGLRenderer, track: Track, dec
 type Built<T> = T extends Generator<unknown, infer R> ? R : never;
 export type RealWorld = Built<ReturnType<typeof buildRealWorld>>;
 
-/** Reflets : le ciel, un grand panneau clair côté soleil et le sol. */
-function buildEnvironment(renderer: THREE.WebGLRenderer, sky: THREE.Mesh): THREE.Texture {
-  const scene = new THREE.Scene();
-  scene.add(sky.clone());
-  const panel = new THREE.Mesh(
-    new THREE.BoxGeometry(900, 500, 10),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.1, 2, 1.8) }),
-  );
-  panel.position.set(-1400, 1700, 1100);
-  panel.lookAt(0, 0, 0);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(2900, 32), new THREE.MeshBasicMaterial({ color: '#4c4f45' }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -40;
-  scene.add(panel, floor);
-  const generator = new THREE.PMREMGenerator(renderer);
-  const { texture } = generator.fromScene(scene, 0.05, 1, 4000);
-  generator.dispose();
-  return texture;
-}
-
 /** Côté d'une dalle d'arbres (m). */
 const GROVE = 380;
 
 /** Arbres : trois silhouettes, réparties en dalles pour n'afficher que celles du champ. */
 function addTrees(scene: THREE.Scene, trees: number[], groundHeight: Track['groundHeight'], random: () => number, { lite, anisotropy }: Quality) {
-  const material = foliageMaterial(anisotropy, (options) => matte(options, 0.4));
+  const material = foliageMaterial(anisotropy, (options) => matte(options, 0.4, 'sky', { translucency: 0.6 }));
   const looks = {
     round: { light: '#ffffff', dark: '#5d6656', trunk: '#8a7460' },
     tall: { light: '#fbffe9', dark: '#626d52', trunk: '#8d7c66' },

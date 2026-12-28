@@ -108,3 +108,32 @@ export function facesTrack({ path }: Track) {
     return best < 70 && facing > 0.6;
   };
 }
+
+/** Peint l'emprise au sol, en mètres, de ce qui assombrit le terrain autour de lui (voir bakeOcclusion). */
+export function drawFootprints(ctx: CanvasRenderingContext2D, { rails, build, stands, trees }: Pick<Decor, 'rails' | 'build' | 'stands' | 'trees'>): void {
+  const trace = (points: number[]) => {
+    for (let i = 0; i < points.length; i += 2) ctx[i ? 'lineTo' : 'moveTo'](points[i], points[i + 1]);
+  };
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  rails.forEach(trace);
+  ctx.stroke();
+  for (const { p } of build) {
+    ctx.beginPath();
+    trace(p);
+    ctx.fill();
+  }
+  for (const { x, z, l, d, a } of stands) {
+    const [c, e] = [Math.cos(a) / 2, Math.sin(a) / 2];
+    ctx.beginPath();
+    trace([[1, 1], [1, -1], [-1, -1], [-1, 1]].flatMap(([i, j]) => [x + c * d * i - e * l * j, z + e * d * i + c * l * j]));
+    ctx.fill();
+  }
+  ctx.beginPath();
+  for (let i = 0; i < trees.length; i += 3) {
+    const radius = trees[i + 2] * 0.24;
+    ctx.moveTo(trees[i] + radius, trees[i + 1]);
+    ctx.arc(trees[i], trees[i + 1], radius, 0, Math.PI * 2);
+  }
+  ctx.fill();
+}

@@ -17,11 +17,22 @@ const SIXTY = 1000 / 60;
 /** Durée d'une image sur cet écran : 60 images par seconde, ou mieux si on l'a déjà vu. */
 let refresh = SIXTY;
 
+/** Effets à enlever avant de toucher à la définition, et à remettre s'ils n'y étaient pour rien. */
+type Extras = {
+  /** `all` : la machine est très loin du compte. Faux s'il n'y a plus rien à enlever. */
+  lighten: (all: boolean) => boolean;
+  restore: () => void;
+};
+/** Une image plus longue que ça (ms) emporte tous les effets d'un coup. */
+const CRAWL = 70;
+/** Les effets restent tant que la définition peut baisser sans se voir ; en dessous, ils partent avant elle. */
+const KEPT = 1.2;
+
 /**
  * Règle la définition de l'image sur ce que la machine tient sans perdre d'images : elle part d'un nombre de pixels
  * raisonnable, baisse vite si la cadence tombe et remonte par paliers tant que tout reste fluide.
  */
-export function createPace(sharpest: number, budget: number) {
+export function createPace(sharpest: number, budget: number, extras?: Extras) {
   const softest = Math.min(1, sharpest) * 0.8;
   let ratio = 0;
   let ceiling = sharpest;
@@ -55,9 +66,11 @@ export function createPace(sharpest: number, budget: number) {
         // Moins de pixels n'y change rien : la netteté revient, à cette cadence.
         imposed = time;
         ratio = before.ratio;
+        extras?.restore();
         before = null;
         return;
       }
+      if (time > SIXTY * 1.3 && (ratio < KEPT || time > CRAWL) && extras?.lighten(time > CRAWL)) return;
       ceiling = Math.max(softest, Math.min(ceiling, ratio * 0.94));
       // Un palier de trop : retour au précédent. Sinon, baisse à la mesure du retard.
       ratio = held && held < ratio ? held : Math.max(softest, ratio * clamp(Math.sqrt(target / time), 0.72, 0.92));

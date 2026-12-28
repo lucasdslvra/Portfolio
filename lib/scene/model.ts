@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { TRACK_LENGTH_M } from '../circuit';
 import type { TelemetrySample } from '../telemetry';
 import { clamp, ease, mix, seeded, smoothstep, type Pt } from './math';
-import { crossings, facesTrack } from './edges';
+import { crossings, drawFootprints, facesTrack } from './edges';
 import { foliageMaterial, SPECIES, treeGeometry } from './foliage';
-import { matte } from './matte';
+import { matte, type Surface } from './matte';
 import { buildBridge, buildHouse, buildPits, buildStand, MODEL_PALETTE } from './kit';
 import { canvasTexture, geometryFrom, gridIndex, mergeStatic } from './meshes';
 import { buildAtlas, createParts } from './parts';
+import { bakeOcclusion, occlusionMap, type OcclusionMap } from './realism';
 import { M, N, type Track } from './track';
 import type { Decor, Quality } from './types';
 
@@ -26,7 +27,7 @@ export const standard = (color: THREE.ColorRepresentation, roughness = 0.7, envM
   new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity });
 
 /** Matière mate de la maquette. */
-const flat = (color: THREE.ColorRepresentation, ambience = 0.62) => matte({ color }, ambience, 'studio');
+const flat = (color: THREE.ColorRepresentation, ambience = 0.62, surface?: Surface) => matte({ color }, ambience, 'studio', { surface });
 
 export const addMesh = (
   parent: THREE.Object3D,
@@ -65,16 +66,25 @@ function buildEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
 
 /**
  * Terrain blanc : ombres, modelé et courbes de niveau tous les 2,5 m (plus marquées tous les 10 m),
- * qui s'effacent loin de la piste.
+ * qui s'effacent loin de la piste. `occlusion` : pénombre au pied des bâtiments, des rails et des arbres.
  */
-function terrainMaterial(): THREE.ShadowMaterial {
+function terrainMaterial(occlusion: OcclusionMap): THREE.ShadowMaterial {
   const material = new THREE.ShadowMaterial({ transparent: false });
+  // fwidth : à demander explicitement sur les vieux navigateurs, en WebGL 1.
+  Object.assign(material, { extensions: { derivatives: true } });
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, { uOccluder: occlusion.texture, uOccluderBounds: occlusion.bounds });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 info;\nvarying vec2 vInfo;\nvarying vec3 vUp;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInfo = info;\nvUp = normal;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 info;\nuniform vec4 uOccluderBounds;\nvarying vec2 vInfo;\nvarying vec2 vPlan;\nvarying vec3 vUp;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vInfo = info;
+        vPlan = vec2(position.x - uOccluderBounds.x, uOccluderBounds.w - position.z + uOccluderBounds.y) / uOccluderBounds.zw;
+        vUp = normal;`,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vInfo;\nvarying vec3 vUp;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uOccluder;\nvarying vec2 vInfo;\nvarying vec2 vPlan;\nvarying vec3 vUp;')
       .replace(
         '#include <fog_fragment>',
         `
@@ -86,6 +96,7 @@ function terrainMaterial(): THREE.ShadowMaterial {
         float major = step(mod(floor(level + .5) + .1, 4.), .5);
         float c = 1. - (1. - getShadowMask()) * .2;
         c += clamp(slope * 1.3, -.24, 0.) * near;
+        c -= dot(texture2D(uOccluder, vPlan).rg, vec2(.13, .12));
         c -= (1. - smoothstep(.5 + major * .5, 1.4 + major * .6, line)) * (.13 + major * .17) * near * (1. - smoothstep(.25, .6, width));
         gl_FragColor = vec4(vec3(mix(c, 1., smoothstep(fogNear, fogFar, vFogDepth))), 1.);
         `,
@@ -147,6 +158,7 @@ export function buildModel(
   };
 
   /* ——— Terrain ——— */
+  const occlusion = occlusionMap(grid.x, grid.z, (grid.cols - 1) * grid.step, (grid.rows - 1) * grid.step);
   {
     const n = grid.cols * grid.rows;
     const position = new Float32Array(n * 3);
@@ -173,7 +185,7 @@ export function buildModel(
     }
     geometry.setIndex(visible);
     geometry.computeVertexNormals();
-    addMesh(scene, geometry, terrainMaterial()).castShadow = false;
+    addMesh(scene, geometry, terrainMaterial(occlusion)).castShadow = false;
   }
 
   /** Ruban entre deux positions du tour, d'un écart à l'autre de l'axe ; cols > 1 : épouse le terrain. */
@@ -212,11 +224,12 @@ export function buildModel(
   };
 
   /* ——— Piste, bacs à graviers, vibreurs et rails ——— */
-  ribbon(0, N, -HALF_WIDTH, HALF_WIDTH, 0.03, flat('#101010', 0.22), { shadow: true });
+  const asphalt = flat('#121212', 0.28, { kind: 'ground', tile: 0.22, grain: 0.7, patches: 0.5, relief: 0.5, wear: 0.3 });
+  ribbon(0, N, -HALF_WIDTH, HALF_WIDTH, 0.03, asphalt, { shadow: true });
   const edge = new THREE.MeshBasicMaterial({ color: '#d8d8d6' });
   for (const s of [-1, 1]) ribbon(0, N, s * (HALF_WIDTH - 0.022), s * (HALF_WIDTH - 0.038), 0.034, edge);
   {
-    const gravel = flat('#e3d6b8', 0.5);
+    const gravel = flat('#e3d6b8', 0.5, { kind: 'ground', tile: 0.4, grain: 0.22, patches: 0.12, relief: 0.8 });
     const free = smoothFreeWidth(decor.free);
     const freeAt = (u: number, side: number) => {
       const i = Math.round(track.index(u) / 4) % (free.length / 2);
@@ -301,6 +314,9 @@ export function buildModel(
     }
   }
 
+  /** Bâtiment assez proche de la piste pour figurer sur la maquette. */
+  const isShown = ({ p }: Decor['build'][number]) => track.groundDistance(p[0] / M, p[1] / M) <= 5;
+
   /* ——— Tribunes, bâtiments et passerelles : emprises exactes, hauteurs accentuées ——— */
   const stands: Stand[] = [];
   /** Points bas et haut du terrain sous une emprise en mètres. */
@@ -336,7 +352,7 @@ export function buildModel(
     const shell = { solid: createParts(), glass: createParts() };
     const onTrack = facesTrack(track);
     decor.build.forEach((b, i) => {
-      if (track.groundDistance(b.p[0] / M, b.p[1] / M) > 5) return;
+      if (!isShown(b)) return;
       const { min, max } = groundRange(b.p);
       const at = { bottom: min / BUILDING_SCALE - 2, ground: max / BUILDING_SCALE, height: b.h };
       if (b.pit) buildPits(shell, b.p, at, onTrack, MODEL_PALETTE);
@@ -401,6 +417,13 @@ export function buildModel(
     sector(from: number, to: number) {
       const material = new THREE.MeshBasicMaterial({ color: '#c4161c' });
       return ribbon(uOf(from), uOf(to), -0.09, 0.09, 0.04, material, { parent: scene });
+    },
+    /** Pénombre au sol autour des rails, des bâtiments et des arbres [x, z, hauteur…] ; pas des tribunes, qui rentrent dans le sol. */
+    shadeGround(trees: number[]) {
+      bakeOcclusion(renderer, occlusion, { size: 1024, near: 0.09, far: 0.42 }, (ctx) => {
+        ctx.scale(1 / M, 1 / M);
+        drawFootprints(ctx, { ...decor, build: decor.build.filter(isShown), stands: [], trees });
+      });
     },
     /** Fait rentrer les tribunes dans le sol selon leur `down`. */
     applyStands() {
@@ -542,6 +565,7 @@ export function addModelTrees(model: Model, { path, groundDistance }: Track, dec
     trees.castShadow = trees.receiveShadow = true;
     model.scene.add(trees);
   });
+  model.shadeGround(spots.flatMap(({ x, z, size }) => [x * M, z * M, size * M]));
 }
 
 /** Fusionne le décor immobile, une fois tout en place. */
