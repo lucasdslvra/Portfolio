@@ -1,6 +1,6 @@
 ---
 title: DAStv
-date: "2026-12-14"
+date: "2026-12-28"
 corner: grande-courbe
 category: perso
 categoryLabel: "Projet perso"
@@ -91,7 +91,7 @@ Quand une source n’a pas de guide, l’application peut en télécharger un pu
 
 Un flux en direct s’interrompt souvent. Plutôt que d’afficher une erreur à la première coupure, le lecteur se reconnecte seul, après 1, 2 puis 4 secondes. Il repère aussi les flux **ouverts mais figés** : sans image pendant 15 secondes, la connexion est relancée.
 
-Pour les films et les séries, la position est mémorisée au-delà de 30 secondes de lecture et oubliée après 90 % : personne ne veut « reprendre » un film au générique de fin.
+Pour les films et les séries, la position est mémorisée au-delà de 30 secondes de lecture et oubliée après 90 % : personne ne veut « reprendre » un film au générique de fin. Quand un épisode est terminé, la rangée « Reprendre » propose le suivant, même s’il ouvre une nouvelle saison.
 
 ![Le lecteur, avec le film libre Sintel](/images/dastv/lecteur.png)
 
@@ -112,7 +112,7 @@ Derrière cette page, la TV démarre un petit serveur web, accessible uniquement
 - le serveur s’arrête après cinq minutes d’inactivité
 - la page prévient que les données circulent en clair sur le Wi-Fi
 
-Tout le reste se pilote à la croix directionnelle. Sur les boîtiers limités en mémoire (1,5 Go ou moins), les effets visuels et les tampons sont réduits automatiquement.
+Tout le reste se pilote à la croix directionnelle, y compris la carte qui propose l’épisode suivant à la fin de l’épisode en cours. Sur les boîtiers limités en mémoire (1,5 Go ou moins), les effets visuels et les tampons sont réduits automatiquement.
 
 ![L’accueil TV et son élément actif](/images/dastv/tv-accueil.png)
 
@@ -130,7 +130,7 @@ L’adresse d’une playlist contient souvent un nom d’utilisateur et un mot d
 
 J’ai avancé une user story à la fois, chacune avec ses critères d’acceptation et les tests correspondants : plus de **1 500 tests** automatisés accompagnent le code. Les décisions importantes sont consignées dans 34 fiches courtes (ADR), qui expliquent le choix retenu et les options écartées.
 
-À chaque version, **GitHub Actions** compile l’application pour les différentes plateformes et publie les fichiers avec leurs sommes de contrôle. Cinq versions sont sorties en deux semaines, de la 1.0.0 à la 2.0.1. La dernière se télécharge depuis le [site vitrine](https://das-tv-omega.vercel.app), qui présente l’application et les fichiers pour chaque appareil.
+À chaque version, **GitHub Actions** compile l’application pour les différentes plateformes et publie les fichiers avec leurs sommes de contrôle. Sept versions sont sorties en décembre 2026, de la 1.0.0 à la 2.0.3. Sous Linux, l’archive contient depuis la 2.0.2 un script qui installe l’application sans droits administrateur, l’ajoute au menu et sait la mettre à jour ou la retirer. La dernière version se télécharge depuis le [site vitrine](https://das-tv-omega.vercel.app), qui présente l’application et les fichiers pour chaque appareil.
 
 ---
 

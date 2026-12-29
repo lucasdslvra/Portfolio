@@ -103,14 +103,18 @@ Des widgets affichés en permanence ne doivent rien coûter quand rien ne change
 
 ## 6. Envoyer un fichier au téléphone
 
-L’extension **AirDrop** envoie des fichiers à un iPhone ou à un Android par le Wi-Fi, et reçoit les siens. Elle n’est pas compatible avec l’AirDrop d’Apple : le téléphone utilise **LocalSend**, une appli libre, et l’extension parle directement son protocole.
+L’extension **AirDrop** envoie des fichiers à un iPhone ou à un Android par le Wi-Fi, et reçoit les siens. Elle n’est pas compatible avec l’AirDrop d’Apple, mais parle directement deux autres protocoles :
+
+- **Quick Share**, déjà présent sur les Samsung et les autres Android : rien à installer sur le téléphone
+- **LocalSend**, une appli libre, pour l’iPhone et pour Android
 
 ![L’envoi, la réception et les notifications](/images/customLinux/airdrop.png)
 
 Le réseau tourne dans un **programme séparé**, pour qu’un gros transfert ne ralentisse pas le bureau. Côté sécurité :
 
-- les envois sont chiffrés, et le panneau signale un téléphone qui a coupé cette option
-- rien ne part si un autre appareil a pris l’adresse du téléphone choisi
+- les envois sont chiffrés, et le panneau signale un téléphone qui a coupé cette option dans LocalSend
+- avec Quick Share, un code de quatre chiffres s’affiche des deux côtés, pour vérifier qu’on parle au bon appareil
+- avec LocalSend, rien ne part si un autre appareil a pris l’adresse du téléphone choisi
 - la réception est coupée au départ, et aucun fichier n’est écrit sans mon accord
 - un fichier du même nom n’est jamais remplacé
 
@@ -148,7 +152,7 @@ Deux autres pilotent mon ThinkPad. L’une limite la charge de la batterie pour 
 | **Installation** | Bash et Python |
 | **Système** | GSettings, polkit |
 | **Lecture de texte** | Tesseract |
-| **Échange de fichiers** | Protocole LocalSend, OpenSSL |
+| **Échange de fichiers** | Protocoles Quick Share et LocalSend, OpenSSL, python3-cryptography |
 | **Aperçu des fichiers** | Sushi, marked |
 
 ---

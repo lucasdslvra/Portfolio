@@ -1,6 +1,6 @@
 ---
 title: Lactiscan
-date: "2026-10-13"
+date: "2026-12-28"
 corner: estoril
 category: perso
 categoryLabel: "Projet perso"
@@ -73,7 +73,7 @@ Les ingrédients laitiers sont ensuite **surlignés dans la liste**, pour que l�
 - les accents et les majuscules varient d’une fiche à l’autre, donc le texte est normalisé avant comparaison
 - la recherche s’arrête à « peut contenir », car une trace n’est pas un ingrédient
 
-Chaque verdict associe une couleur, une icône et un texte : il reste compréhensible sans distinguer les couleurs.
+Chaque verdict associe une couleur, une icône et un texte : il reste compréhensible sans distinguer les couleurs. L’interface suit aussi la taille de police choisie dans Android, et les zones à toucher font au moins 48 dp de haut.
 
 ---
 
@@ -111,6 +111,16 @@ Il n’y a ni compte, ni mesure d’audience : historique et réglages restent s
 
 ---
 
+## 7. Installer et mettre à jour sans store
+
+L’application n’est pas sur le Play Store : elle s’installe depuis un lien, qui pointe toujours vers la dernière version. Pour la publier, je lance une **GitHub Action** depuis un navigateur, même sur mon téléphone. Elle fait compiler l’APK par **EAS Build**, le service d’Expo, puis le publie dans une release GitHub.
+
+La première version pesait 149 Mo. En ne gardant que les architectures des téléphones et en compressant les bibliothèques natives, la 1.0.1 est descendue à **52 Mo**.
+
+Une correction de code ou de style n’oblige pas à réinstaller : **EAS Update** permet à l’application de la télécharger à l’ouverture et de l’appliquer au démarrage suivant. Une empreinte de la partie native accompagne chaque version, et un téléphone ne reçoit que les mises à jour compatibles avec la sienne.
+
+---
+
 ## Technologies utilisées
 
 | Domaine | Technologie |
@@ -119,7 +129,8 @@ Il n’y a ni compte, ni mesure d’audience : historique et réglages restent s
 | **Navigation et style** | Expo Router, NativeWind |
 | **Données** | API Open Food Facts, TanStack Query, stockage local SQLite |
 | **Scan** | expo-camera |
-| **Automatisation** | GitHub Actions (génération hebdomadaire des équivalences) |
+| **Automatisation** | GitHub Actions (équivalences chaque semaine, vérifications à chaque push, publication de l’APK) |
+| **Distribution** | EAS Build, EAS Update, releases GitHub |
 | **Tests** | Jest, sur le moteur de verdict, la détection des ingrédients et le client réseau |
 
 ---
@@ -132,5 +143,6 @@ Lactiscan est une petite application, mais une erreur y a des conséquences conc
 - Isoler une **logique métier sensible** dans des fonctions pures et testées, en traitant l’incertitude comme un cas à part entière.
 - Travailler avec une **source de données ouverte et imparfaite** : fiches incomplètes, limites d’appel, pannes.
 - Faire vivre des données **sans serveur**, grâce à une génération planifiée et à une copie embarquée.
+- **Distribuer une application hors store**, de la compilation aux mises à jour, sans frais.
 
 Les données produits proviennent d’[Open Food Facts](https://world.openfoodfacts.org), sous licence ODbL. L’étiquette du produit fait toujours foi.
