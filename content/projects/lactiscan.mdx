@@ -7,8 +7,9 @@ categoryLabel: "Projet perso"
 short: "Scanner un produit et savoir tout de suite s’il contient du lait ou du lactose."
 description: "Application Android pour les personnes intolérantes au lactose ou allergiques aux protéines de lait. Elle lit le code-barres d’un produit, rend un verdict adapté au profil choisi et propose des alternatives vendues en France, à partir des données d’Open Food Facts."
 stack: ["React Native", "Expo", "TypeScript", "TanStack Query", "Open Food Facts"]
-status: Code source public
+status: Site en ligne
 links:
+  demo: https://lactiscan.vercel.app
   code: https://github.com/lucasdslvra/Lactiscan
 cover: /images/lactiscan/apercu.png
 shots: [/images/lactiscan/apercu.png, /images/lactiscan/verdicts.png]
@@ -28,7 +29,7 @@ Devant un rayon, vérifier qu’un produit ne contient pas de lait revient à d�
 
 **Lactiscan** répond à ces deux questions : est-ce que je peux en manger, et sinon, par quoi le remplacer ? On scanne le code-barres, l’application affiche un verdict lisible d’un coup d’œil, puis une liste d’alternatives.
 
-Le projet est destiné à un petit groupe de proches (cinq personnes au plus), sur Android uniquement et hors store. Ce cadre a fixé deux règles : **aucun serveur à maintenir** et **aucun coût**. Tout se passe sur le téléphone, avec **Expo SDK 57 / React Native / TypeScript** et les données ouvertes d’**Open Food Facts**. Sur les captures, l’application porte encore son nom de travail, « Milkapp ».
+Le projet a d’abord été pensé pour un petit groupe de proches (cinq personnes au plus), sur Android uniquement et hors store. Ce cadre a fixé deux règles : **aucun serveur à maintenir** et **aucun coût**. Tout se passe sur le téléphone, avec **Expo SDK 57 / React Native / TypeScript** et les données ouvertes d’**Open Food Facts**. Sur les captures, l’application porte encore son nom de travail, « Milkapp ».
 
 ![Du scan au verdict, puis aux alternatives](/images/lactiscan/apercu.png)
 
@@ -113,7 +114,7 @@ Il n’y a ni compte, ni mesure d’audience : historique et réglages restent s
 
 ## 7. Installer et mettre à jour sans store
 
-L’application n’est pas sur le Play Store : elle s’installe depuis un lien, qui pointe toujours vers la dernière version. Pour la publier, je lance une **GitHub Action** depuis un navigateur, même sur mon téléphone. Elle fait compiler l’APK par **EAS Build**, le service d’Expo, puis le publie dans une release GitHub.
+L’application n’est pas sur le Play Store : elle se télécharge depuis son [site vitrine](https://lactiscan.vercel.app), dont le lien pointe toujours vers la dernière version. Le site présente aussi l’application et guide l’installation. Pour publier une version, je lance une **GitHub Action** depuis un navigateur, même sur mon téléphone. Elle fait compiler l’APK par **EAS Build**, le service d’Expo, puis le met dans une release GitHub.
 
 La première version pesait 149 Mo. En ne gardant que les architectures des téléphones et en compressant les bibliothèques natives, la 1.0.1 est descendue à **52 Mo**.
 
